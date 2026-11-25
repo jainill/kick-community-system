@@ -1,0 +1,290 @@
+import KickConnectionPanel from "./KickConnectionPanel";
+import { useEffect, useState, type FormEvent } from "react";
+import { api } from "../services/api";
+
+type QueueStatus = "all" | "completed" | "removed";
+type SlotRequest = {
+  id: number; user_id: number; kick_username: string; slot_name: string;
+  status: string; created_at: string | null; completed_at: string | null;
+};
+type QueueSettings = {
+  slot_command: string; slot_command_enabled: boolean; cooldown_minutes: number;
+  discord_guild_masked: string; can_edit_discord_guild: boolean;
+  discord_channel_id: string; discord_notification_enabled: boolean;
+  discord_message_template: string;
+};
+type Delivery = {
+  id: number; status: string; attempts: number; last_error: string | null;
+  created_at: string | null;
+};
+type Pick = { request_id: number; kick_username: string; slot_name: string; candidate_count: number };
+
+const errorText = (error: unknown): string => {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  return typeof detail === "string" ? detail : "Request failed. Check server and permissions.";
+};
+const formatted = (date: string | null) => date ? new Date(date).toLocaleString() : "-";
+
+export default function SlotQueuePage() {
+  const [settings, setSettings] = useState<QueueSettings | null>(null);
+  const [requests, setRequests] = useState<SlotRequest[]>([]);
+  const [history, setHistory] = useState<SlotRequest[]>([]);
+  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [username, setUsername] = useState("");
+  const [slotName, setSlotName] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<QueueStatus>("all");
+  const [picked, setPicked] = useState<Pick | null>(null);
+  const [guildEdit, setGuildEdit] = useState(false);
+  const [newGuild, setNewGuild] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function refresh() {
+    setLoading(true); setError("");
+    try {
+      const [s, q, h, d, p] = await Promise.all([
+        api.get<{ settings: QueueSettings }>("/slot-queue/settings"),
+        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { params: { status: "pending", limit: 200 } }),
+        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { params: { status: "all", limit: 100 } }),
+        api.get<{ deliveries: Delivery[] }>("/slot-queue/notifications"),
+        api.get<{ selection: Pick | null }>("/slot-queue/last-pick"),
+      ]);
+      setSettings(s.data.settings);
+      setRequests(q.data.requests);
+      setHistory(h.data.requests.filter(x => x.status !== "pending"));
+      setDeliveries(d.data.deliveries);
+      setPicked(p.data.selection);
+    } catch (err) { setError(errorText(err)); }
+    finally { setLoading(false); }
+  }
+
+  useEffect(() => { void refresh(); }, []);
+
+  // Automatically update pending slots without reloading the page.
+  useEffect(() => {
+    let active = true;
+
+    const timer = window.setInterval(() => {
+      void api.get<{ requests: SlotRequest[] }>(
+        "/slot-queue/requests",
+        { params: { status: "pending", limit: 200 } }
+      ).then(({ data }) => {
+        if (active) {
+          setRequests(data.requests);
+        }
+      }).catch(() => {
+        // Keep the last visible queue if a background check fails.
+      });
+    }, 2000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function saveSettings(event: FormEvent) {
+    event.preventDefault(); if (!settings) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api.patch("/slot-queue/settings", {
+        slot_command: settings.slot_command,
+        slot_command_enabled: settings.slot_command_enabled,
+        cooldown_minutes: settings.cooldown_minutes,
+        discord_channel_id: settings.discord_channel_id.trim() || null,
+        discord_notification_enabled: settings.discord_notification_enabled,
+        discord_message_template: settings.discord_message_template,
+      });
+      setNotice("Settings saved. Cooldown is now active for manual and Kick requests.");
+      await refresh();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function saveGuild(event: FormEvent) {
+    event.preventDefault();
+    if (!/^\d{17,20}$/.test(newGuild)) { setError("Discord Server ID must be 17-20 digits."); return; }
+    if (!window.confirm("Change the linked Discord server? Notifications will be disabled until you choose a channel in the new server. Ensure the bot is also invited there.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.patch<{ message: string }>("/slot-queue/discord-server", { discord_guild_id: newGuild });
+      setNewGuild(""); setGuildEdit(false); setNotice(result.data.message);
+      await refresh();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function addRequest(event: FormEvent) {
+    event.preventDefault(); if (!username.trim() || !slotName.trim()) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.post<{ message: string }>("/slot-queue/requests", {
+        kick_username: username.trim(), slot_name: slotName.trim(),
+      });
+      setNotice(result.data.message); setSlotName(""); await refresh();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function changeRequest(id: number | null, action: "complete" | "remove" | "advance") {
+    const question = action === "remove" ? "Remove this pending request?" : "Mark the selected request completed?";
+    if (!window.confirm(question)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api.post(action === "advance" ? "/slot-queue/advance" : `/slot-queue/requests/${id}/${action}`);
+      setNotice(action === "remove" ? "Request removed." : "Request completed.");
+      await refresh();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function pickRandom() {
+    if (!requests.length) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.post<{ request: SlotRequest; candidate_count: number }>("/slot-queue/pick-random");
+      setPicked({ request_id: result.data.request.id, kick_username: result.data.request.kick_username,
+        slot_name: result.data.request.slot_name, candidate_count: result.data.candidate_count });
+      setNotice("Random slot selected. The request remains in the pending queue until you complete or remove it.");
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function clearHistory() {
+    const scope = historyStatus;
+    if (!window.confirm(`Permanently delete ${scope === "all" ? "all completed and removed" : scope} slot history for this streamer? Pending requests will stay.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.delete<{ deleted: number }>("/slot-queue/history", { params: { status: scope } });
+      setNotice(`Deleted ${result.data.deleted} historical request(s). Pending requests remain unchanged.`);
+      await refresh();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  const filteredHistory = historyStatus === "all" ? history : history.filter(x => x.status === historyStatus);
+  const pendingSelected = requests.some(x => x.id === picked?.request_id);
+
+  return <>
+    <KickConnectionPanel />
+    <div className="welcome">
+      <div className="eyebrow">SLOT CALL MANAGEMENT</div>
+      <h2>Slot Queue</h2>
+      <p>Call slots, randomly pick a pending request, and manage the viewer cooldown.</p>
+    </div>
+    {error && <div className="error-message dashboard-error">{error}</div>}
+    {notice && <div className="content-card"><p>{notice}</p></div>}
+
+    <div className="content-card" style={{ padding: "20px", display: "grid", gap: 16 }}>
+      <div className="section-heading" style={{ marginBottom: 0 }}>
+        <div>
+          <h3>Live Slot Picker</h3>
+          <p>{requests.length} pending slot{requests.length === 1 ? "" : "s"} ready to pick</p>
+        </div>
+        <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => void refresh()}>{loading ? "Loading..." : "Refresh"}</button>
+      </div>
+      <button type="button" className="action-button" style={{ width: "100%", minHeight: 54, fontSize: 17, fontWeight: 700 }} disabled={busy || !requests.length} onClick={() => void pickRandom()}>
+        {busy ? "Working..." : "Pick Random Slot"}
+      </button>
+      {picked ? <div style={{ border: "1px solid rgba(128,128,128,.3)", background: "rgba(128,128,128,.07)", borderRadius: 12, padding: 18, display: "grid", gap: 10 }}>
+        <span style={{ fontSize: 12, opacity: .75, fontWeight: 700 }}>LAST RANDOM PICK</span>
+        <div style={{ fontSize: 24, fontWeight: 700, overflowWrap: "anywhere" }}>{picked.slot_name}</div>
+        <div>Requested by <strong>@{picked.kick_username}</strong></div>
+        <div style={{ fontSize: 13, opacity: .75 }}>Chosen from {picked.candidate_count} requests. {pendingSelected ? "Still pending" : "Already finished"}.</div>
+        {pendingSelected && <button type="button" className="action-button" style={{ width: "100%" }} disabled={busy} onClick={() => void changeRequest(picked.request_id, "complete")}>Complete Picked Slot</button>}
+      </div> : <p style={{ margin: 0, fontSize: 13, opacity: .8 }}>Pick a slot with one click. You can complete it immediately afterward.</p>}
+      <details>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>View Queue ({requests.length})</summary>
+        <div style={{ paddingTop: 12 }}>
+          <div className="table-actions" style={{ marginBottom: 12 }}>
+            <button type="button" className="secondary-button" disabled={busy || !requests.length} onClick={() => void changeRequest(null, "advance")}>Complete Oldest</button>
+          </div>
+          {requests.length === 0 ? <p>No pending requests.</p> : <div className="table-wrapper"><table className="streamer-table">
+            <thead><tr><th>#</th><th>Viewer</th><th>Slot</th><th>Requested</th><th>Actions</th></tr></thead>
+            <tbody>{requests.map((request, index) => <tr key={request.id}>
+              <td>#{index + 1}</td><td>{request.kick_username}</td><td>{request.slot_name}</td><td>{formatted(request.created_at)}</td>
+              <td><div className="table-actions">
+                <button type="button" disabled={busy} className="action-button" onClick={() => void changeRequest(request.id, "complete")}>Complete</button>
+                <button type="button" disabled={busy} className="danger-button" onClick={() => void changeRequest(request.id, "remove")}>Remove</button>
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>}
+        </div>
+      </details>
+    </div>
+
+    <div className="content-card">
+      <details>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add Test / Manual Request</summary>
+        <p>Only approved members of this streamer can be added. The same cooldown applies as Kick chat.</p>
+        <form onSubmit={addRequest}><div className="form-grid">
+          <label>Kick Username<input required maxLength={100} value={username} onChange={e => setUsername(e.target.value)} placeholder="Registered Kick username" /></label>
+          <label>Slot Name<input required maxLength={150} value={slotName} onChange={e => setSlotName(e.target.value)} placeholder="Example: Gates of Olympus" /></label>
+        </div><button className="action-button" type="submit" disabled={busy}>{busy ? "Saving..." : "Add to Queue"}</button></form>
+      </details>
+    </div>
+
+    <div className="content-card" style={{ padding: "14px 18px" }}>
+      <details>
+        <summary style={{ cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <strong>Chat Commands &amp; Discord Notifications</strong>
+          <span style={{ fontSize: 13, opacity: .8 }}>
+            {settings ? `${settings.slot_command} | ${settings.cooldown_minutes} min | Discord ${settings.discord_guild_masked} | Notifications ${settings.discord_notification_enabled ? "On" : "Off"}` : "Loading..."} | Edit settings (expand)
+          </span>
+        </summary>
+        {!settings ? <p>Loading settings...</p> : <>
+          <form onSubmit={saveSettings} style={{ marginTop: 18 }}>
+            <div className="form-grid">
+              <label>Slot command<input required maxLength={30} value={settings.slot_command} onChange={e => setSettings({ ...settings, slot_command: e.target.value })} placeholder="!sc" /></label>
+              <label>Kick slot command<select value={settings.slot_command_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, slot_command_enabled: e.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
+              <label>Cooldown (minutes, 0 = no wait)<input required type="number" min="0" max="10080" step="1" value={settings.cooldown_minutes} onChange={e => setSettings({ ...settings, cooldown_minutes: Number(e.target.value) })} /></label>
+              <label>Notification Channel ID<input value={settings.discord_channel_id || ""} onChange={e => setSettings({ ...settings, discord_channel_id: e.target.value })} placeholder="Discord channel ID" /></label>
+              <label>Slot notifications<select value={settings.discord_notification_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, discord_notification_enabled: e.target.value === "enabled" })}><option value="disabled">Disabled</option><option value="enabled">Enabled</option></select></label>
+              <label>Discord message template<input maxLength={2000} required value={settings.discord_message_template} onChange={e => setSettings({ ...settings, discord_message_template: e.target.value })} /></label>
+            </div>
+            <p style={{ fontSize: 13 }}>While the newest request is pending, the cooldown applies. Finishing it releases the viewer immediately. Template fields: {"{kick_username}"}, {"{slot_name}"}, {"{position}"}.</p>
+            <button className="action-button" type="submit" disabled={busy}>{busy ? "Saving..." : "Save Settings"}</button>
+          </form>
+          <div style={{ borderTop: "1px solid rgba(128,128,128,.2)", marginTop: 18, paddingTop: 16 }}>
+            <div className="section-heading">
+              <div><strong>Discord Server: {settings.discord_guild_masked}</strong><p>Only the streamer owner can change the linked server. Notifications will be disabled after a change.</p></div>
+              {settings.can_edit_discord_guild && <button className="secondary-button" type="button" onClick={() => setGuildEdit(x => !x)}>{guildEdit ? "Cancel" : "Change Server"}</button>}
+            </div>
+            {guildEdit && settings.can_edit_discord_guild && <form onSubmit={saveGuild}>
+              <label>New Discord Server ID<input required value={newGuild} onChange={e => setNewGuild(e.target.value)} placeholder="17 to 20 digit server ID" maxLength={20} /></label>
+              <div className="table-actions"><button className="action-button" type="submit" disabled={busy}>Save New Server ID</button></div>
+            </form>}
+          </div>
+        </>}
+      </details>
+    </div>
+
+    <div className="content-card">
+      <details>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Queue History ({history.length} recent)</summary>
+        <p>Showing the newest finished requests. You can permanently clear completed or removed requests. Pending requests are never cleared here.</p>
+        <div className="table-actions">
+          <label>Filter <select value={historyStatus} onChange={e => setHistoryStatus(e.target.value as QueueStatus)}><option value="all">All finished</option><option value="completed">Completed</option><option value="removed">Removed</option></select></label>
+          <button type="button" className="danger-button" disabled={busy || !filteredHistory.length} onClick={() => void clearHistory()}>Clear {historyStatus === "all" ? "All History" : historyStatus === "completed" ? "Completed History" : "Removed History"}</button>
+        </div>
+        {filteredHistory.length === 0 ? <p>No queue history.</p> : <div className="table-wrapper"><table className="streamer-table">
+          <thead><tr><th>Kick</th><th>Slot</th><th>Status</th><th>Requested</th><th>Finished</th></tr></thead>
+          <tbody>{filteredHistory.map(x => <tr key={x.id}><td>{x.kick_username}</td><td>{x.slot_name}</td><td>{x.status}</td><td>{formatted(x.created_at)}</td><td>{formatted(x.completed_at)}</td></tr>)}</tbody>
+        </table></div>}
+      </details>
+    </div>
+
+    <div className="content-card">
+      <details>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Discord Delivery History ({deliveries.length})</summary>
+        <p>Sent by the running Discord bot. These records are separate from slot queue history.</p>
+        {deliveries.length === 0 ? <p>No deliveries recorded.</p> : <div className="table-wrapper"><table className="streamer-table">
+          <thead><tr><th>ID</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead>
+          <tbody>{deliveries.map(x => <tr key={x.id}><td>#{x.id}</td><td>{x.status}</td><td>{x.attempts}</td><td>{formatted(x.created_at)}</td><td>{x.last_error || "-"}</td></tr>)}</tbody>
+        </table></div>}
+      </details>
+    </div>
+  </>;
+}

@@ -1,29 +1,30 @@
+from discord_bot.notification_worker import attach_notification_worker
 
-import os
-from pathlib import Path
+from backend.app.core.config import get_settings
+from backend.app.database.connection import SessionLocal
+from backend.app.schemas.user import UserRegistration
+from backend.app.services.user_service import register_user
+
 from discord import Object
+from discord import app_commands
+import discord
+
 from discord_bot.commands.admin import (
     pending_users,
     approve_user,
     reject_user,
     registered_users,
-    search_user
+    search_user,
+    audit_logs,
+    set_user_role
 )
 
-from backend.app.database.connection import SessionLocal
-from backend.app.schemas.user import UserRegistration
-from backend.app.services.user_service import register_user
 
-import discord
-from discord import app_commands
-from dotenv import load_dotenv
+# Load centralized configuration
+settings = get_settings()
 
-
-# Load environment variables from project root
-BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
-
-TOKEN = os.getenv("DISCORD_BOT_TOKEN")
+TOKEN = settings.get_discord_bot_token()
+GUILD_ID = settings.get_discord_guild_id()
 
 
 class CommunityBot(discord.Client):
@@ -34,12 +35,13 @@ class CommunityBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
 
     async def setup_hook(self):
-        guild = Object(id=1570708599720902678)
-
-        self.tree.copy_global_to(guild=guild)
-        await self.tree.sync(guild=guild)
-
-        print("Server slash commands synchronized!")
+        await self.tree.sync()  # Global commands for every connected streamer guild.
+        if GUILD_ID:
+            guild = Object(id=GUILD_ID)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+        print("Global Discord slash commands synchronized!")
+        attach_notification_worker(self)
 
     async def on_ready(self):
         print(f"Bot connected as: {self.user}")
@@ -53,6 +55,8 @@ bot.tree.add_command(approve_user)
 bot.tree.add_command(reject_user)
 bot.tree.add_command(registered_users)
 bot.tree.add_command(search_user)
+bot.tree.add_command(audit_logs)
+bot.tree.add_command(set_user_role)
 
 
 @bot.tree.command(
@@ -93,7 +97,18 @@ class RegistrationModal(discord.ui.Modal, title="Community Registration"):
                 rainbet_username=self.rainbet_username.value.strip()
             )
 
-            result = register_user(db, registration)
+            if interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "Registration is only available inside a configured Discord server.",
+                    ephemeral=True
+                )
+                return
+
+            result = register_user(
+                db,
+                registration,
+                str(interaction.guild_id)
+            )
 
             if not result["success"]:
                 await interaction.response.send_message(
@@ -127,8 +142,7 @@ async def register(interaction: discord.Interaction):
     await interaction.response.send_modal(RegistrationModal())
 
 
-
 if not TOKEN:
-    raise RuntimeError("DISCORD_BOT_TOKEN is missing from .env")
+    raise RuntimeError("DISCORD_BOT_TOKEN is missing from configuration.")
 
 bot.run(TOKEN)

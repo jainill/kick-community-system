@@ -1,0 +1,1938 @@
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  platformLogin,
+  streamerLogin,
+  platformLogout,
+  streamerLogout,
+  getStreamers,
+  createStreamer,
+  updateStreamerStatus,
+  getStreamerDetails,
+  getStreamerAuditLogs,
+  getDashboardOverview,
+  clearOverviewActivity,
+  clearGiveawayDeliveryStatus,
+  getMembers,
+  updateMember,
+  getGiveawayHistory,
+  getGiveawayWinnerClaims,
+  getGiveawayNotificationSettings,
+  getGiveawayDiscordChannels,
+  queueGiveawayDiscordTest,
+  getGiveawayNotificationDeliveries,
+  retryGiveawayNotification,
+  type GiveawayNotificationDelivery,
+  setGiveawayNotificationSettings,
+  confirmGiveawayPayout,
+  overrideExpiredGiveawayClaim,
+  type GiveawayClaim,
+  getActiveGiveaway,
+  getGiveawayEntries,
+  removeGiveawayEntry,
+  clearGiveawayEntries,
+  deleteCompletedGiveaway,
+  type GiveawayEntry,
+  startGiveaway,
+  endGiveaway,
+  drawGiveawayWinner,
+  rerollGiveawayWinner,
+  setGiveawayPaused,
+  excludeGiveawayEntry,
+  restoreGiveawayParticipant,
+  type Giveaway,
+  type Member,
+  type DashboardOverview,
+  type Streamer,
+} from "./services/api";
+import PointsShopPage from "./components/PointsShopPage";
+import SlotQueuePage from "./components/SlotQueuePage";
+import LiveKickChat from "./components/LiveKickChat";
+import ChatCommandsPage from "./components/ChatCommandsPage";
+import StreamerOnboarding from "./components/StreamerOnboarding";
+import HuntsTournamentsPage, { StreamOverlay } from "./components/HuntsTournamentsPage";
+import "./batch7.css";
+import "./index.css";
+
+type LoginMode = "platform" | "streamer";
+type Page =
+  | "overview"
+  | "streamers"
+  | "community"
+  | "giveaways"
+  | "points-shop"
+  | "slot-queue"
+  | "settings"
+  | "commands"
+  | "bonus-hunts"
+  | "tournaments";
+
+type Session = {
+  mode: LoginMode;
+  data: any;
+};
+
+function App() {
+  if (new URLSearchParams(window.location.search).has("overlay")) return <StreamOverlay />;
+  const [mode, setMode] = useState<LoginMode>("streamer");
+  const [session, setSession] = useState<Session | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [streamerSlug, setStreamerSlug] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const [page, setPage] = useState<Page>("overview");
+  const [streamers, setStreamers] = useState<Streamer[]>([]);
+  const [loadingStreamers, setLoadingStreamers] = useState(false);
+  const [dashboardError, setDashboardError] = useState("");
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [savingStreamer, setSavingStreamer] = useState(false);
+
+  const [selectedStreamer, setSelectedStreamer] = useState<any>(null);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+
+  const [members, setMembers] = useState<Member[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberStatus, setMemberStatus] = useState("");
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [savingMember, setSavingMember] = useState(false);
+  const [giveaways, setGiveaways] = useState<Giveaway[]>([]);
+  const [activeGiveaway, setActiveGiveaway] = useState<any>(null);
+  const [giveawayKeyword, setGiveawayKeyword] = useState("");
+  const [giveawayEntries, setGiveawayEntries] = useState<GiveawayEntry[]>([]);
+  const [historyEntriesId, setHistoryEntriesId] = useState<number | null>(null);
+  const [historyEntries, setHistoryEntries] = useState<GiveawayEntry[]>([]);
+  const [giveawayActionBusy, setGiveawayActionBusy] = useState(false);
+  const [giveawayWinnerCount, setGiveawayWinnerCount] = useState(1);
+  const [winnerClaims, setWinnerClaims] = useState<GiveawayClaim[]>([]);
+  const [payoutAmounts, setPayoutAmounts] = useState<Record<string,string>>({});
+  const [payoutUnits, setPayoutUnits] = useState<Record<string,string>>({});
+  const [winnerReveal, setWinnerReveal] = useState<{label:string; until:number} | null>(null);
+  const [revealedWinners, setRevealedWinners] = useState("");
+  const [giveawayDiscordChannel, setGiveawayDiscordChannel] = useState("");
+  const [giveawayDiscordGuild, setGiveawayDiscordGuild] = useState<string|null>(null);
+  const [giveawayDiscordChannels, setGiveawayDiscordChannels] = useState<{id:string;name:string}[]>([]);
+  const [discordChannelLookupError, setDiscordChannelLookupError] = useState("");
+  const [giveawayNotifications, setGiveawayNotifications] = useState<GiveawayNotificationDelivery[]>([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [countdownNow, setCountdownNow] = useState(Date.now());
+
+  const refreshBusy = useRef(false);
+  const giveawayLoadId = useRef(0);
+  const [loadingGiveaways, setLoadingGiveaways] = useState(false);
+  const [savingGiveaway, setSavingGiveaway] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    slug: "",
+    owner_username: "",
+    owner_password: "",
+    kick_channel_id: "",
+    discord_guild_id: "",
+  });
+
+  async function loadDashboardOverview() {
+    setLoadingOverview(true);
+    setDashboardError("");
+
+    try {
+      const data = await getDashboardOverview();
+      setOverview(data);
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail ||
+          "Could not load dashboard overview."
+      );
+    } finally {
+      setLoadingOverview(false);
+    }
+  }
+  async function loadMembers() {
+    setLoadingMembers(true);
+    setDashboardError("");
+
+    try {
+      const data = await getMembers({
+        search: memberSearch || undefined,
+        status: memberStatus || undefined,
+      });
+      setMembers(data.members || []);
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail || "Could not load community members."
+      );
+    } finally {
+      setLoadingMembers(false);
+    }
+  }
+
+
+  async function handleSaveMember() {
+    if (!editingMember) return;
+
+    setSavingMember(true);
+    setDashboardError("");
+
+    try {
+      await updateMember(editingMember.id, {
+        kick_username: editingMember.kick_username || undefined,
+        rainbet_username: editingMember.rainbet_username || undefined,
+        status: editingMember.status,
+      });
+
+      setEditingMember(null);
+      await loadMembers();
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail || "Could not update member."
+      );
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
+  async function loadGiveaways() {
+    const requestId = ++giveawayLoadId.current;
+    setLoadingGiveaways(true);
+    setDashboardError("");
+
+    try {
+      const [history, active] = await Promise.all([
+        getGiveawayHistory(),
+        getActiveGiveaway(),
+      ]);
+      const entries = active.active && active.giveaway
+        ? await getGiveawayEntries(active.giveaway.id)
+        : null;
+      if (requestId !== giveawayLoadId.current) return;
+      setGiveaways(history.giveaways || []);
+      setActiveGiveaway(active.active ? active.giveaway : null);
+      setGiveawayEntries(entries?.entries || []);
+      const claims = await getGiveawayWinnerClaims();
+      if (requestId === giveawayLoadId.current) setWinnerClaims(claims.claims || []);
+    } catch (err: any) {
+      if (requestId === giveawayLoadId.current) {
+        setDashboardError(err.response?.data?.detail || "Could not load giveaways.");
+      }
+    } finally {
+      if (requestId === giveawayLoadId.current) setLoadingGiveaways(false);
+    }
+  }
+
+  async function refreshGiveawaysSilent() {
+    if (refreshBusy.current) return;
+    refreshBusy.current = true;
+    const requestId = ++giveawayLoadId.current;
+    try {
+      const [history, active] = await Promise.all([
+        getGiveawayHistory(),
+        getActiveGiveaway(),
+      ]);
+      const entries = active.active && active.giveaway
+        ? await getGiveawayEntries(active.giveaway.id)
+        : null;
+      if (requestId !== giveawayLoadId.current) return;
+      setGiveaways(history.giveaways || []);
+      setActiveGiveaway(active.active ? active.giveaway : null);
+      setGiveawayEntries(entries?.entries || []);
+      const claims = await getGiveawayWinnerClaims();
+      if (requestId === giveawayLoadId.current) setWinnerClaims(claims.claims || []);
+    } catch (err) {
+      console.error("Giveaway live refresh failed", err);
+    } finally {
+      refreshBusy.current = false;
+    }
+  }
+
+  async function handleRemoveGiveawayEntry(giveawayId: number, entry: GiveawayEntry) {
+    if (!window.confirm(`Remove ${entry.kick_username} from this giveaway? They can re-enter while entries remain open.`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      await removeGiveawayEntry(giveawayId, entry.id);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not remove participant.");
+    } finally {
+      setGiveawayActionBusy(false);
+    }
+  }
+
+  async function handleClearGiveawayEntries(giveawayId: number) {
+    if (!window.confirm("Remove ALL participants from this active giveaway? This cannot be undone.")) return;
+    setGiveawayActionBusy(true);
+    try {
+      await clearGiveawayEntries(giveawayId);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not clear giveaway entries.");
+    } finally {
+      setGiveawayActionBusy(false);
+    }
+  }
+
+  async function handleDeleteCompletedGiveaway(giveaway: Giveaway) {
+    if (giveaway.is_active) return;
+    if (!window.confirm(`Remove completed giveaway "${giveaway.keyword}" from dashboard history? Its winner, payout, and audit records will be retained.`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      await deleteCompletedGiveaway(giveaway.id);
+      if (historyEntriesId === giveaway.id) {
+        setHistoryEntriesId(null);
+        setHistoryEntries([]);
+      }
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || `Could not remove giveaway from history (HTTP ${err.response?.status || "unknown"}). Check backend logs.`);
+    } finally {
+      setGiveawayActionBusy(false);
+    }
+  }
+
+  async function toggleHistoryEntries(giveawayId: number) {
+    if (historyEntriesId === giveawayId) {
+      setHistoryEntriesId(null);
+      setHistoryEntries([]);
+      return;
+    }
+    try {
+      const result = await getGiveawayEntries(giveawayId);
+      setHistoryEntries(result.entries || []);
+      setHistoryEntriesId(giveawayId);
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not load historical participants.");
+    }
+  }
+
+  async function handleStartGiveaway() {
+    if (!giveawayKeyword.trim()) return;
+
+    setSavingGiveaway(true);
+    setDashboardError("");
+
+    try {
+      await startGiveaway(giveawayKeyword.trim());
+      setGiveawayKeyword("");
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail || "Could not start giveaway."
+      );
+    } finally {
+      setSavingGiveaway(false);
+    }
+  }
+
+  async function handleEndGiveaway(id: number) {
+    if (!window.confirm("End this giveaway and stop accepting entries? Previous winner and payout records will remain saved.")) return;
+
+    try {
+      await endGiveaway(id);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail || "Could not end giveaway."
+      );
+    }
+  }
+
+  async function handleToggleGiveawayPaused(id: number, paused: boolean) {
+    setGiveawayActionBusy(true);
+    try {
+      await setGiveawayPaused(id, paused);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not update giveaway entry status.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  async function handleExcludeEntry(id: number, entry: GiveawayEntry) {
+    if (!window.confirm(`Exclude ${entry.kick_username} from this giveaway?`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      await excludeGiveawayEntry(id, entry.id);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not exclude participant.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  async function handleRestoreEntry(id: number, entry: GiveawayEntry) {
+    if (!entry.user_id) return;
+    setGiveawayActionBusy(true);
+    try {
+      await restoreGiveawayParticipant(id, entry.user_id);
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not restore participant.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  useEffect(() => {
+    if (session?.mode !== "streamer" || page !== "giveaways") return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setCountdownNow(now);
+      setWinnerReveal((old) => {
+        if (old && old.until <= now) { setRevealedWinners(old.label); return null; }
+        return old;
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [session, page]);
+
+  async function handleOverrideExpiredClaim(claim: GiveawayClaim) {
+    const reason = window.prompt(`Winner ${claim.kick_username} did not reply within 30 seconds. Enter a reason to approve manually, or Cancel to reroll.`, "Streamer manually approved expired winner");
+    if (!reason || reason.trim().length < 5) return;
+    if (!window.confirm("Approve this EXPIRED claim without a Kick chat response? This is recorded in the audit log.")) return;
+    setGiveawayActionBusy(true);
+    try {
+      await overrideExpiredGiveawayClaim(claim.draw_id, claim.user_id, reason.trim());
+      await loadGiveaways();
+    } catch (err:any) {
+      setDashboardError(err.response?.data?.detail || "Could not manually approve claim.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  async function handleConfirmPayout(claim: GiveawayClaim) {
+    const id = `${claim.draw_id}:${claim.user_id}`;
+    const amount = payoutAmounts[id]?.trim() || "";
+    const unit = (payoutUnits[id] || "INR").trim();
+    if (!amount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      setDashboardError("Enter a positive prize amount."); return;
+    }
+    if (!window.confirm(`Record payout of ${amount} ${unit} for ${claim.kick_username}?`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      const result = await confirmGiveawayPayout(claim.draw_id, claim.user_id, amount, unit);
+      await loadGiveaways();
+      if (result.claim.notification === "not_configured") {
+        setDashboardError("Payout recorded, but Discord winner notifications are not configured. Configure a giveaway_winner notification channel.");
+      } else {
+        setDashboardError("");
+      }
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not confirm giveaway payout.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  function formatGiveawayWinners(result: any): string {
+    const winners = result?.winners || [{
+      kick_username: result?.winner_kick_username,
+      rainbet_username: result?.winner_rainbet_username,
+    }];
+    return winners.map((winner: any, index: number) =>
+      `${index + 1}. ${winner.kick_username} | Rainbet: ${winner.rainbet_username || "-"}`
+    ).join("\n");
+  }
+
+  async function handleRerollGiveaway(id: number) {
+    if (!window.confirm(`Reroll ${giveawayWinnerCount} winner(s)? Previous winners are excluded.`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      const result = await rerollGiveawayWinner(id, giveawayWinnerCount);
+      setRevealedWinners("");
+      setWinnerReveal({label: formatGiveawayWinners(result.result), until: Date.now() + 3100});
+      await loadGiveaways();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not reroll giveaway.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  async function handleDrawGiveaway(id: number) {
+    if (!window.confirm("Draw the next winner round? Previously selected winners are excluded.")) return;
+
+    try {
+      const result = await drawGiveawayWinner(id, giveawayWinnerCount);
+      await loadGiveaways();
+      setRevealedWinners("");
+      setWinnerReveal({label: formatGiveawayWinners(result.result), until: Date.now() + 3100});
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail || "Could not draw giveaway winner."
+      );
+    }
+  }
+  async function handleLogin(event: FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+
+    try {
+      const data =
+        mode === "platform"
+          ? await platformLogin(username, password)
+          : await streamerLogin(streamerSlug, username, password);
+
+      setSession({ mode, data });
+      setPassword("");
+      setPage("overview");
+    } catch (err: any) {
+      setError(
+        err.response?.data?.detail ||
+          "Login failed. Check your credentials and backend connection."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      if (session?.mode === "platform") {
+        await platformLogout();
+      } else {
+        await streamerLogout();
+      }
+    } catch {
+      setDashboardError("Logout request failed.");
+    } finally {
+      setSession(null);
+      setUsername("");
+      setPassword("");
+      setStreamerSlug("");
+      setStreamers([]);
+      setSelectedStreamer(null);
+    }
+  }
+
+  async function loadStreamers() {
+    setLoadingStreamers(true);
+    setDashboardError("");
+
+    try {
+      const data = await getStreamers();
+      setStreamers(data.streamers || []);
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail ||
+          "Could not load streamer accounts."
+      );
+    } finally {
+      setLoadingStreamers(false);
+    }
+  }
+
+  useEffect(() => {
+    if (session?.mode === "platform") {
+      loadStreamers();
+    }
+  }, [session]);
+  useEffect(() => {
+    if (session?.mode === "streamer") {
+      loadDashboardOverview();
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (session?.mode === "streamer" && page === "community") {
+      loadMembers();
+    }
+  }, [session, page]);
+
+  useEffect(() => {
+    if (session?.mode === "streamer" && page === "giveaways") {
+      void loadGiveaways();
+    }
+  }, [session, page]);
+
+  useEffect(() => {
+    if (session?.mode !== "streamer" || page !== "settings") return;
+    void getGiveawayNotificationSettings().then((v) => {
+      setGiveawayDiscordChannel(v.channel_id || "");
+      setGiveawayDiscordGuild(v.guild_id || null);
+    }).catch((err:any) => setDashboardError(err.response?.data?.detail || "Could not load Discord notification settings."));
+    void getGiveawayDiscordChannels().then((data) => {
+      setGiveawayDiscordChannels(data.channels || []);
+      setDiscordChannelLookupError("");
+    }).catch((err:any) => {
+      setDiscordChannelLookupError(err.response?.data?.detail || "Could not load channels. Verify the Discord bot belongs to this server.");
+    });
+    let busy = false;
+    const refresh = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try { setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []); }
+      catch (err:any) { setDashboardError(err.response?.data?.detail || "Could not load Discord delivery status."); }
+      finally { busy = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 2000);
+    return () => window.clearInterval(timer);
+  }, [session, page]);
+
+  async function handleClearOverviewActivity() {
+    if (!window.confirm("Clear visible activity in Overview? The audit log is preserved.")) return;
+    try {
+      await clearOverviewActivity();
+      setOverview(await getDashboardOverview());
+      setDashboardError("");
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not clear overview activity.");
+    }
+  }
+
+  async function handleClearGiveawayDeliveryStatus() {
+    if (!window.confirm("Clear visible Discord giveaway delivery status? Pending messages will still be delivered.")) return;
+    try {
+      await clearGiveawayDeliveryStatus();
+      setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
+      setDashboardError("");
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not clear Discord delivery status.");
+    }
+  }
+
+  async function handleRetryGiveawayNotification(id: number) {
+    if (!window.confirm("Retry this failed Discord notification? Ensure the bot has channel permissions first.")) return;
+    try {
+      await retryGiveawayNotification(id);
+      setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
+    } catch (err:any) {
+      setDashboardError(err.response?.data?.detail || "Retry failed.");
+    }
+  }
+
+  async function handleTestGiveawayDiscord() {
+    try {
+      const result = await queueGiveawayDiscordTest();
+      setDashboardError("");
+      alert(`Test queued (#${result.delivery_id}). Check Delivery Status after the bot processes it.`);
+      setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
+    } catch (err:any) {
+      setDashboardError(err.response?.data?.detail || "Discord test could not be queued.");
+    }
+  }
+
+  async function handleSaveGiveawayDiscordChannel() {
+    if (!/^\d{15,25}$/.test(giveawayDiscordChannel.trim())) {
+      setDashboardError("Enter a valid Discord channel ID (enable Discord Developer Mode to copy it)."); return;
+    }
+    try {
+      await setGiveawayNotificationSettings(giveawayDiscordChannel.trim());
+      setDashboardError("");
+      alert("Giveaway notification channel saved.");
+    } catch (err:any) {
+      setDashboardError(err.response?.data?.detail || "Unable to configure Discord winner announcements.");
+    }
+  }
+
+  // Refresh only the visible dashboard section, and pause in hidden tabs.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    let pending = false;
+    const poll = async () => {
+      if (cancelled || pending || document.visibilityState !== "visible") return;
+      pending = true;
+      try {
+        if (session.mode === "streamer") {
+          if (page === "giveaways") await refreshGiveawaysSilent();
+          else if (page === "overview") {
+            const data = await getDashboardOverview();
+            if (!cancelled) setOverview(data);
+          } else if (page === "community" && !editingMember) {
+            const data = await getMembers({
+              search: memberSearch || undefined,
+              status: memberStatus || undefined,
+            });
+            if (!cancelled) setMembers(data.members || []);
+          }
+        } else if (page === "streamers" || page === "overview") {
+          const data = await getStreamers();
+          if (!cancelled) setStreamers(data.streamers || []);
+        }
+      } catch (err) {
+        console.error("Live dashboard refresh failed", err);
+      } finally {
+        pending = false;
+      }
+    };
+    const interval = window.setInterval(() => { void poll(); }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [session, page, editingMember, memberSearch, memberStatus]);
+
+  async function handleCreateStreamer(event: FormEvent) {
+    event.preventDefault();
+    setSavingStreamer(true);
+    setDashboardError("");
+
+    try {
+      const payload = {
+        name: form.name.trim(),
+        slug: form.slug.trim().toLowerCase(),
+        owner_username: form.owner_username.trim().toLowerCase(),
+        owner_password: form.owner_password,
+        kick_channel_id: form.kick_channel_id.trim() || undefined,
+        discord_guild_id: form.discord_guild_id.trim() || undefined,
+      };
+
+      const result = await createStreamer(payload);
+
+      setForm({
+        name: "",
+        slug: "",
+        owner_username: "",
+        owner_password: "",
+        kick_channel_id: "",
+        discord_guild_id: "",
+      });
+
+      setShowCreateForm(false);
+      await loadStreamers();
+
+      alert(
+        `Streamer created successfully!\nStreamer: ${result.streamer.name}\nOwner username: ${result.owner.username}`
+      );
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail ||
+          "Could not create streamer."
+      );
+    } finally {
+      setSavingStreamer(false);
+    }
+  }
+
+  async function handleStatusChange(streamer: Streamer) {
+    const action = streamer.is_active ? "suspend" : "activate";
+
+    const confirmed = window.confirm(
+      `Are you sure you want to ${action} ${streamer.name}?`
+    );
+
+    if (!confirmed) return;
+
+    setDashboardError("");
+
+    try {
+      await updateStreamerStatus(
+        streamer.id,
+        !streamer.is_active
+      );
+
+      await loadStreamers();
+
+      if (selectedStreamer?.streamer?.id === streamer.id) {
+        await openStreamerDetails(streamer.id);
+      }
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail ||
+          "Could not update streamer status."
+      );
+    }
+  }
+
+  async function openStreamerDetails(id: number) {
+    setDetailLoading(true);
+    setDashboardError("");
+
+    try {
+      const [details, logs] = await Promise.all([
+        getStreamerDetails(id),
+        getStreamerAuditLogs(id),
+      ]);
+
+      setSelectedStreamer(details);
+      setAuditLogs(logs.audit_logs || []);
+    } catch (err: any) {
+      setDashboardError(
+        err.response?.data?.detail ||
+          "Could not load streamer details."
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  if (session) {
+    const platform = session.mode === "platform";
+
+    const activeCount = streamers.filter(
+      (streamer) => streamer.is_active
+    ).length;
+
+    const suspendedCount = streamers.length - activeCount;
+
+    return (
+      <main className="dashboard">
+        <aside className="sidebar">
+          <div className="brand">
+            KICK<span>MANAGER</span>
+          </div>
+
+          <div className="sidebar-label">WORKSPACE</div>
+
+          <button
+            className={`nav-item ${page === "overview" ? "active" : ""}`}
+            onClick={() => {
+              setPage("overview");
+              setSelectedStreamer(null);
+            }}
+          >
+            <span>â—ˆ</span> Overview
+          </button>
+
+          {platform ? (
+            <button
+              className={`nav-item ${page === "streamers" ? "active" : ""}`}
+              onClick={() => {
+                setPage("streamers");
+                setSelectedStreamer(null);
+              }}
+            >
+              <span>â™§</span> Streamers
+            </button>
+          ) : (
+            <>
+              <button
+                className={`nav-item ${page === "community" ? "active" : ""}`}
+                onClick={() => setPage("community")}
+              >
+                <span>â™§</span> Community
+              </button>
+              <button className={`nav-item ${page === "giveaways" ? "active" : ""}`} onClick={() => setPage("giveaways")}><span>â—‡</span> Giveaways</button>
+
+              <button
+                className={`nav-item ${page === "points-shop" ? "active" : ""}`}
+                onClick={() => setPage("points-shop")}
+              >
+                <span>◎</span> Points & Shop
+              </button>
+              <button
+                className={`nav-item ${page === "slot-queue" ? "active" : ""}`}
+                onClick={() => setPage("slot-queue")}
+              >
+                <span>â†—</span> Slot Queue
+              </button>
+              <button className={`nav-item ${page === "bonus-hunts" ? "active" : ""}`} onClick={() => setPage("bonus-hunts")}>🎰 Bonus Hunts</button>
+              <button className={`nav-item ${page === "tournaments" ? "active" : ""}`} onClick={() => setPage("tournaments")}>🏆 Tournaments</button>
+              <button className={`nav-item ${page === "commands" ? "active" : ""}`} onClick={() => setPage("commands")}><span>⌘</span> Commands & Timers</button>
+              <button className={`nav-item ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}><span>⚙</span> Settings</button>
+            </>
+          )}
+
+          <button className="logout-button" onClick={handleLogout}>
+            Log out
+          </button>
+        </aside>
+
+        <div className="kcms-live-layout kcms-platform-layout">
+        <section className="main-content">
+          <header className="topbar">
+            <div>
+              <div className="eyebrow">
+                WORKSPACE / {page.toUpperCase()}
+              </div>
+              <h1>
+              {platform
+                ? page === "streamers"
+                  ? "Streamer Management"
+                  : "Platform Overview"
+                : page === "bonus-hunts" ? "Bonus Hunt Management"
+                  : page === "tournaments" ? "Tournament Management"
+                : page === "community"
+                  ? "Community Management"
+                  : page === "commands"
+                    ? "Commands & Timers"
+                  : page === "settings"
+                    ? "Settings"
+                  : page === "giveaways"
+                    ? "Giveaway Live Control"
+                    : page === "points-shop"
+                      ? "Points & Shop Management"
+                      : page === "slot-queue" ? "Slot Queue Management" : "Streamer Dashboard"}
+              </h1>
+            </div>
+
+            <div className="account">
+              <div className="avatar">
+                {(session.data?.username || username || "U")[0].toUpperCase()}
+              </div>
+              <div>
+                <strong>{session.data?.username || username}</strong>
+                <small>
+                  {platform ? "Platform Owner" : "Streamer Account"}
+                </small>
+              </div>
+            </div>
+          </header>
+
+          {dashboardError && (
+            <div className="error-message dashboard-error">
+              {dashboardError}
+            </div>
+          )}
+
+          {platform && page === "overview" && (
+            <>
+              <div className="welcome">
+                <div className="eyebrow">CONTROL CENTER</div>
+                <h2>Manage your platform.</h2>
+                <p>
+                  Manage streamer tenants, service access and platform activity.
+                </p>
+              </div>
+
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <span>Streamer Accounts</span>
+                  <strong>{loadingStreamers ? "..." : streamers.length}</strong>
+                  <small>Total registered streamers</small>
+                </div>
+
+                <div className="stat-card">
+                  <span>Active Services</span>
+                  <strong>{loadingStreamers ? "..." : activeCount}</strong>
+                  <small>Currently active</small>
+                </div>
+
+                <div className="stat-card">
+                  <span>Suspended Services</span>
+                  <strong>{loadingStreamers ? "..." : suspendedCount}</strong>
+                  <small>Currently suspended</small>
+                </div>
+              </div>
+
+              <div className="content-card">
+                <div className="section-heading">
+                  <div>
+                    <h3>Streamer Accounts</h3>
+                    <p>Manage all registered streamer services.</p>
+                  </div>
+
+                  <button
+                    className="action-button"
+                    onClick={() => setPage("streamers")}
+                  >
+                    Manage Streamers
+                  </button>
+                </div>
+
+                {streamers.slice(0, 5).map((streamer) => (
+                  <div className="streamer-row" key={streamer.id}>
+                    <div>
+                      <strong>{streamer.name}</strong>
+                      <small>@{streamer.slug}</small>
+                    </div>
+                    <span className={`status ${streamer.is_active ? "active-status" : "suspended-status"}`}>
+                      {streamer.is_active ? "Active" : "Suspended"}
+                    </span>
+                  </div>
+                ))}
+
+                {!loadingStreamers && streamers.length === 0 && (
+                  <p>No streamer accounts registered yet.</p>
+                )}
+              </div>
+            </>
+          )}
+
+          {platform && page === "streamers" && (
+            <>
+              <div className="welcome">
+                <div className="eyebrow">TENANT MANAGEMENT</div>
+                <h2>Streamer accounts.</h2>
+                <p>
+                  Create streamer workspaces and manage their service access.
+                </p>
+              </div>
+
+              <div className="section-heading">
+                <div>
+                  <h3>All Streamers ({streamers.length})</h3>
+                  <p>Manage streamer accounts and their owner access.</p>
+                </div>
+
+                <button
+                  className="action-button"
+                  onClick={() => setShowCreateForm(!showCreateForm)}
+                >
+                  {showCreateForm ? "Close Form" : "+ Add Streamer"}
+                </button>
+              </div>
+
+              {showCreateForm && (
+                <div className="content-card create-form-card">
+                  <h3>Create New Streamer</h3>
+                  <p>
+                    This creates a streamer workspace and its initial Owner account.
+                  </p>
+
+                  <form onSubmit={handleCreateStreamer}>
+                    <div className="form-grid">
+                      <label>
+                        Streamer Name *
+                        <input
+                          required
+                          maxLength={100}
+                          value={form.name}
+                          onChange={(e) =>
+                            setForm({ ...form, name: e.target.value })
+                          }
+                          placeholder="Example Streamer"
+                        />
+                      </label>
+
+                      <label>
+                        Streamer Slug *
+                        <input
+                          required
+                          minLength={2}
+                          maxLength={100}
+                          pattern="[a-z0-9][a-z0-9-]*"
+                          value={form.slug}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              slug: e.target.value.toLowerCase(),
+                            })
+                          }
+                          placeholder="example-streamer"
+                        />
+                      </label>
+
+                      <label>
+                        Owner Username *
+                        <input
+                          required
+                          maxLength={100}
+                          value={form.owner_username}
+                          onChange={(e) =>
+                            setForm({ ...form, owner_username: e.target.value })
+                          }
+                          placeholder="owner"
+                        />
+                      </label>
+
+                      <label>
+                        Owner Password *
+                        <input
+                          required
+                          minLength={12}
+                          maxLength={256}
+                          type="password"
+                          value={form.owner_password}
+                          onChange={(e) =>
+                            setForm({ ...form, owner_password: e.target.value })
+                          }
+                          placeholder="Minimum 12 characters"
+                        />
+                      </label>
+
+                      <label>
+                        Kick Channel ID
+                        <input
+                          value={form.kick_channel_id}
+                          onChange={(e) =>
+                            setForm({ ...form, kick_channel_id: e.target.value })
+                          }
+                          placeholder="Optional"
+                        />
+                      </label>
+
+                      <label>
+                        Discord Server ID
+                        <input
+                          value={form.discord_guild_id}
+                          onChange={(e) =>
+                            setForm({ ...form, discord_guild_id: e.target.value })
+                          }
+                          placeholder="Optional"
+                        />
+                      </label>
+                    </div>
+
+                    <button
+                      className="action-button"
+                      type="submit"
+                      disabled={savingStreamer}
+                    >
+                      {savingStreamer ? "Creating..." : "Create Streamer"}
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              <div className="content-card table-card">
+                <div className="section-heading">
+                  <h3>Registered Streamers</h3>
+                  <button
+                    className="secondary-button"
+                    onClick={loadStreamers}
+                    disabled={loadingStreamers}
+                  >
+                    {loadingStreamers ? "Refreshing..." : "â†» Refresh"}
+                  </button>
+                </div>
+
+                {loadingStreamers ? (
+                  <p>Loading streamer accounts...</p>
+                ) : streamers.length === 0 ? (
+                  <p>No streamer accounts found.</p>
+                ) : (
+                  <div className="table-wrapper">
+                    <table className="streamer-table">
+                      <thead>
+                        <tr>
+                          <th>Streamer</th>
+                          <th>Slug</th>
+                          <th>Status</th>
+                          <th>Kick Channel</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {streamers.map((streamer) => (
+                          <tr key={streamer.id}>
+                            <td>
+                              <strong>{streamer.name}</strong>
+                              <small>ID: {streamer.id}</small>
+                            </td>
+                            <td>{streamer.slug}</td>
+                            <td>
+                              <span className={`status ${streamer.is_active ? "active-status" : "suspended-status"}`}>
+                                {streamer.is_active ? "Active" : "Suspended"}
+                              </span>
+                            </td>
+                            <td>{streamer.kick_channel_id || "Not connected"}</td>
+                            <td>
+                              <div className="table-actions">
+                                <button
+                                  className="secondary-button"
+                                  onClick={() => openStreamerDetails(streamer.id)}
+                                >
+                                  Details
+                                </button>
+                                <button
+                                  className={streamer.is_active ? "danger-button" : "action-button"}
+                                  onClick={() => handleStatusChange(streamer)}
+                                >
+                                  {streamer.is_active ? "Suspend" : "Activate"}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {selectedStreamer && (
+                <div className="content-card detail-card">
+                  <div className="section-heading">
+                    <h3>Streamer Details</h3>
+                    <button
+                      className="secondary-button"
+                      onClick={() => setSelectedStreamer(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {detailLoading ? (
+                    <p>Loading details...</p>
+                  ) : (
+                    <>
+                      <div className="detail-grid">
+                        <div>
+                          <small>Name</small>
+                          <strong>{selectedStreamer.streamer.name}</strong>
+                        </div>
+                        <div>
+                          <small>Slug</small>
+                          <strong>{selectedStreamer.streamer.slug}</strong>
+                        </div>
+                        <div>
+                          <small>Service Status</small>
+                          <strong>
+                            {selectedStreamer.streamer.is_active ? "Active" : "Suspended"}
+                          </strong>
+                        </div>
+                        <div>
+                          <small>Discord Server ID</small>
+                          <strong>{selectedStreamer.streamer.discord_guild_id || "Not connected"}</strong>
+                        </div>
+                      </div>
+
+                      <h3>Dashboard Accounts</h3>
+                      {selectedStreamer.dashboard_accounts?.map((account: any) => (
+                        <div className="streamer-row" key={account.id}>
+                          <div>
+                            <strong>{account.username}</strong>
+                            <small>{account.role}</small>
+                          </div>
+                          <span className={`status ${account.is_active ? "active-status" : "suspended-status"}`}>
+                            {account.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </div>
+                      ))}
+
+                      <h3>Platform Audit Logs</h3>
+                      {auditLogs.length === 0 ? (
+                        <p>No platform audit logs found.</p>
+                      ) : (
+                        auditLogs.map((log) => (
+                          <div className="streamer-row" key={log.id}>
+                            <div>
+                              <strong>{log.action}</strong>
+                              <small>{log.created_at ? new Date(log.created_at).toLocaleString() : "Date unavailable"}</small>
+                            </div>
+                            <small>{log.actor_role}</small>
+                          </div>
+                        ))
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {!platform && page === "overview" && (
+            <>
+              <div className="welcome">
+                <div className="eyebrow">COMMUNITY CONTROL CENTER</div>
+                <h2>Your community, under control.</h2>
+                <p>
+                  Monitor registrations, rewards, giveaways and recent community activity.
+                </p>
+              </div>
+
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <span>Total Members</span>
+                  <strong>{loadingOverview ? "..." : overview?.members.total ?? 0}</strong>
+                  <small>Registered community members</small>
+                </div>
+
+                <div className="stat-card">
+                  <span>Approved Members</span>
+                  <strong>{loadingOverview ? "..." : overview?.members.approved ?? 0}</strong>
+                  <small>Approved registrations</small>
+                </div>
+
+                <div className="stat-card">
+                  <span>Under Review</span>
+                  <strong>{loadingOverview ? "..." : overview?.members.review ?? 0}</strong>
+                  <small>Registrations needing review</small>
+                </div>
+
+                <div className="stat-card">
+                  <span>Active Giveaways</span>
+                  <strong>{loadingOverview ? "..." : overview?.giveaways.active ?? 0}</strong>
+                  <small>Currently running</small>
+                </div>
+              </div>
+
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <span>Community Points Issued</span>
+                  <strong>
+                    {loadingOverview
+                      ? "..."
+                      : (overview?.points.total_issued ?? 0).toLocaleString()}
+                  </strong>
+                  <small>Total lifetime points earned</small>
+                </div>
+              </div>
+
+              <div className="content-card">
+                <div className="section-heading">
+                  <div>
+                    <h3>Recent Community Activity</h3>
+                    <p>Latest recorded actions in your workspace.</p>
+                  </div>
+
+                    <button className="danger-button" onClick={() => void handleClearOverviewActivity()}
+                      disabled={!overview?.recent_activity.length}>Clear Logs</button>
+                    <button
+                    className="secondary-button"
+                    onClick={loadDashboardOverview}
+                    disabled={loadingOverview}
+                  >
+                    {loadingOverview ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+
+                {loadingOverview && !overview ? (
+                  <p>Loading community activity...</p>
+                ) : overview?.recent_activity.length ? (
+                  overview.recent_activity.map((event) => (
+                    <div className="streamer-row" key={event.id}>
+                      <div>
+                        <strong>
+                          {event.action.replace(/_/g, " ")}
+                        </strong>
+                        <small>
+                          {event.created_at
+                            ? new Date(event.created_at).toLocaleString()
+                            : "Date unavailable"}
+                        </small>
+                      </div>
+                      <small>
+                        {event.actor_role || event.source || "System"}
+                      </small>
+                    </div>
+                  ))
+                ) : (
+                  <p>No community activity recorded yet.</p>
+                )}
+              </div>
+            </>
+          )}
+
+          {!platform && page === "community" && (
+            <>
+              <div className="welcome">
+                <div className="eyebrow">MEMBER MANAGEMENT</div>
+                <h2>Your community members.</h2>
+                <p>Search registrations, review member details and manage approval status.</p>
+              </div>
+
+              <div className="content-card">
+                <div className="section-heading">
+                  <div>
+                    <h3>Community Members ({members.length})</h3>
+                    <p>Members belonging to your streamer workspace.</p>
+                  </div>
+                  <button
+                    className="secondary-button"
+                    onClick={loadMembers}
+                    disabled={loadingMembers}
+                  >
+                    {loadingMembers ? "Loading..." : "Refresh"}
+                  </button>
+                </div>
+
+                <div className="form-grid">
+                  <label>
+                    Search members
+                    <input
+                      value={memberSearch}
+                      onChange={(e) => setMemberSearch(e.target.value)}
+                      placeholder="Discord, Kick or Rainbet username"
+                    />
+                  </label>
+
+                  <label>
+                    Filter by status
+                    <select
+                      value={memberStatus}
+                      onChange={(e) => setMemberStatus(e.target.value)}
+                    >
+                      <option value="">All members</option>
+                      <option value="approved">Approved</option>
+                      <option value="review">Under review</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="table-actions">
+                  <button className="action-button" onClick={loadMembers}>
+                    Apply Filters
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => {
+                      setMemberSearch("");
+                      setMemberStatus("");
+                    }}
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+
+                {loadingMembers ? (
+                  <p>Loading community members...</p>
+                ) : members.length === 0 ? (
+                  <p>No community members found.</p>
+                ) : (
+                  <div className="table-wrapper">
+                    <table className="streamer-table">
+                      <thead>
+                        <tr>
+                          <th>Discord ID</th>
+                          <th>Kick Username</th>
+                          <th>Rainbet Username</th>
+                          <th>Status</th>
+                          <th>Registered</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {members.map((member) => (
+                          <tr key={member.id}>
+                            <td>{member.discord_id}</td>
+                            <td>{member.kick_username || "-"}</td>
+                            <td>{member.rainbet_username || "-"}</td>
+                            <td>
+                              <span className={`status ${
+                                member.status === "approved"
+                                  ? "active-status"
+                                  : "suspended-status"
+                              }`}>
+                                {member.status === "approved" ? "Approved" : "Review"}
+                              </span>
+                            </td>
+                            <td>
+                              {member.created_at
+                                ? new Date(member.created_at).toLocaleDateString()
+                                : "-"}
+                            </td>
+                            <td>
+                              <button
+                                className="secondary-button"
+                                onClick={() => setEditingMember({ ...member })}
+                              >
+                                Edit
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {editingMember && (
+                <div className="content-card create-form-card">
+                  <h3>Edit Member #{editingMember.id}</h3>
+                  <p>Update this member's usernames or approval status.</p>
+
+                  <div className="form-grid">
+                    <label>
+                      Discord ID
+                      <input value={editingMember.discord_id} disabled />
+                    </label>
+
+                    <label>
+                      Kick Username
+                      <input
+                        value={editingMember.kick_username || ""}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            kick_username: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Rainbet Username
+                      <input
+                        value={editingMember.rainbet_username || ""}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            rainbet_username: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Member Status
+                      <select
+                        value={editingMember.status}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            status: e.target.value as "approved" | "review",
+                          })
+                        }
+                      >
+                        <option value="approved">Approved</option>
+                        <option value="review">Under Review</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="table-actions">
+                    <button
+                      className="action-button"
+                      onClick={handleSaveMember}
+                      disabled={savingMember}
+                    >
+                      {savingMember ? "Saving..." : "Save Changes"}
+                    </button>
+                    <button
+                      className="secondary-button"
+                      onClick={() => setEditingMember(null)}
+                      disabled={savingMember}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          {!platform && page === "giveaways" && (
+            <>
+              <div className="welcome">
+                <div className="eyebrow">COMMUNITY ENGAGEMENT</div>
+                <h2>Giveaway Arena</h2>
+                <p>Live giveaway controls, winner reel and Kick chat in one screen.</p>
+              </div>
+
+              <div className="kcms-gw-board">
+              <div className="content-card kcms-gw-start">
+                <div className="section-heading">
+                  <div><h3>Keyword</h3></div>
+                </div>
+
+                <div className="form-grid">
+                  <label>
+                    Entry Keyword
+                    <input
+                      value={giveawayKeyword}
+                      onChange={(e) => setGiveawayKeyword(e.target.value)}
+                      maxLength={100}
+                      placeholder="Example: !enter"
+                    />
+                  </label>
+                </div>
+
+                <button
+                  className="action-button"
+                  onClick={handleStartGiveaway}
+                  disabled={savingGiveaway || !giveawayKeyword.trim()}
+                >
+                  {savingGiveaway ? "Starting..." : "Start Giveaway"}
+                </button>
+              </div>
+
+              <div className="content-card kcms-gw-active">
+                <div className="section-heading">
+                  <div>
+                    <h3>Entrants & Entry Controls</h3>
+                    <p>Monitor and manage the active entry pool.</p>
+                  </div>
+                  <button
+                    className="secondary-button"
+                    onClick={loadGiveaways}
+                    disabled={loadingGiveaways}
+                  >
+                    {loadingGiveaways ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+
+                {loadingGiveaways ? (
+                  <p>Loading giveaways...</p>
+                ) : activeGiveaway ? (
+                  <>
+                    <div className="detail-grid">
+                      <div>
+                        <small>Keyword</small>
+                        <strong>{activeGiveaway.keyword}</strong>
+                      </div>
+                      <div>
+                        <small>Entries</small>
+                        <strong>{activeGiveaway.entry_count}</strong>
+                      </div>
+
+                    </div>
+
+                    <div className="table-actions" style={{ marginTop: 16, alignItems: "center" }}>
+                      <strong>Entries: {activeGiveaway.control?.paused ? "Paused" : "Open"}</strong>
+                      <button className="secondary-button" disabled={giveawayActionBusy}
+                        onClick={() => handleToggleGiveawayPaused(activeGiveaway.id, !activeGiveaway.control?.paused)}>
+                        {activeGiveaway.control?.paused ? "Resume Entries" : "Pause Entries"}
+                      </button>
+
+                    </div>
+                    <div className="section-heading" style={{ marginTop: 20 }}>
+                      <div>
+                        <h3>Entered Participants ({giveawayEntries.length})</h3>
+
+                      </div>
+
+                    </div>
+                    {giveawayEntries.length === 0 ? (
+                      <div className="kcms-gw-empty-entries">No entrants yet. Viewers can join through Kick chat.</div>
+                    ) : (
+                      <div className="table-wrapper">
+                        <table className="streamer-table">
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>Kick Username</th>
+                              <th>Rainbet Username</th>
+                              <th>Entry Time</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {giveawayEntries.map((entry, index) => (
+                              <tr key={entry.id}>
+                                <td>{index + 1}</td>
+                                <td>{entry.kick_username}{entry.excluded ? " (Excluded)" : ""}</td>
+                                <td>{entry.rainbet_username || "-"}</td>
+                                <td>{entry.entered_at ? new Date(entry.entered_at).toLocaleString() : "-"}</td>
+                                <td>
+                                  {entry.excluded ? (
+                                    <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleRestoreEntry(activeGiveaway.id, entry)}>Restore</button>
+                                  ) : (
+                                    <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleExcludeEntry(activeGiveaway.id, entry)}>Exclude</button>
+                                  )}
+                                  {" "}<button className="danger-button" disabled={giveawayActionBusy} onClick={() => handleRemoveGiveawayEntry(activeGiveaway.id, entry)}>Remove</button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="table-actions">
+                      <button className="danger-button" disabled={giveawayActionBusy || giveawayEntries.length === 0} onClick={() => handleClearGiveawayEntries(activeGiveaway.id)}>
+                        Clear All Participants
+                      </button>
+
+                      <button
+                        className="danger-button"
+                        onClick={() => handleEndGiveaway(activeGiveaway.id)}
+                      >
+                        End Giveaway
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p>No active giveaway.</p>
+                )}
+              </div>
+
+              <div className="kcms-gw-center">
+                <section className="kcms-gw-stage" aria-label="Live giveaway winner stage">
+                  <div className="kcms-gw-stage-top">
+                    <div>
+                      <span className="kcms-gw-kicker">LIVE DRAW</span>
+                      <h3>Winner Reel</h3>
+                    </div>
+                    <span className={`kcms-gw-stage-status ${activeGiveaway ? "is-live" : ""}`}>
+                      {activeGiveaway ? winnerReveal ? "DRAWING" : "READY" : "NO GIVEAWAY"}
+                    </span>
+                  </div>
+                  <div className={`kcms-gw-reel-window ${winnerReveal ? "is-rolling" : ""}`} role="status" aria-live={winnerReveal ? "off" : "polite"}>
+                    <div className="kcms-gw-reel-track">
+                      {winnerReveal ? (
+                        <div className="kcms-gw-spinning-track" aria-hidden="true">
+                          {Array.from({ length: 48 }, (_, i) => (
+                            <div className="kcms-gw-spinning-name" key={i}>
+                              {giveawayEntries.length ? giveawayEntries[i % giveawayEntries.length].kick_username : "Selecting..."}
+                            </div>
+                          ))}
+                        </div>
+                      ) : revealedWinners ? (
+                        <>
+                          <div className="kcms-gw-reel-line faded">WINNER SELECTED</div>
+                          <div className="kcms-gw-reel-line center result">{revealedWinners}</div>
+                          <div className="kcms-gw-reel-line faded">CHECK WINNER CLAIMS</div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="kcms-gw-reel-line faded">{giveawayEntries[0]?.kick_username || "Waiting for players"}</div>
+                          <div className="kcms-gw-reel-line center">{activeGiveaway ? "READY TO DRAW" : "START A GIVEAWAY"}</div>
+                          <div className="kcms-gw-reel-line faded">{giveawayEntries[1]?.kick_username || "Entries appear live"}</div>
+                        </>
+                      )}
+                    </div>
+                    {winnerReveal && <span className="kcms-gw-reel-focus" aria-hidden="true" />}
+                    <span className="kcms-gw-reel-indicator" aria-hidden="true" />
+                  </div>
+                  <p className="kcms-gw-stage-subtitle">The server selects winners securely. The reel is the visual reveal.</p>
+                  <div className="kcms-gw-stage-actions">
+                    <label className="kcms-gw-draw-count" title="Number of winners to select per draw">Winners
+                      <input type="number" min={1} max={25} aria-label="Winners per draw"
+                        value={giveawayWinnerCount}
+                        onChange={(e) => setGiveawayWinnerCount(Math.max(1, Math.min(25, Number(e.target.value) || 1)))}/>
+                    </label>
+                    <button className="action-button" disabled={!activeGiveaway || giveawayActionBusy || winnerReveal !== null || giveawayEntries.length === 0}
+                      onClick={() => activeGiveaway && handleDrawGiveaway(activeGiveaway.id)}>
+                      {winnerReveal ? "Rolling..." : "Draw Winner"}
+                    </button>
+                    <button className="secondary-button" disabled={!revealedWinners} onClick={() => setRevealedWinners("")}>Reset Reel</button>
+                  </div>
+                </section>
+                <LiveKickChat canSend={session.data?.role === "owner" || session.data?.role === "admin"} />
+              </div>
+              <div className="kcms-gw-right">
+              <div className="content-card kcms-gw-claims">
+                <div className="section-heading"><div>
+                  <h3>Winners & Payouts</h3>
+                  <p>Winner responses are checked against signed Kick chat events. Claim window: 30 seconds.</p>
+                </div></div>
+                {winnerClaims.filter((claim) => !claim.payout && activeGiveaway && claim.giveaway_id === activeGiveaway.id).length === 0
+                  ? <p className="kcms-gw-empty-claims">Draw a winner to begin the 30-second claim. The payout form appears after the winner replies.</p>
+                  : winnerClaims.filter((claim) => !claim.payout && activeGiveaway && claim.giveaway_id === activeGiveaway.id).map((claim) => {
+                    const key = `${claim.draw_id}:${claim.user_id}`;
+                    const seconds = Math.max(0, Math.ceil((new Date(claim.deadline).getTime() - countdownNow) / 1000));
+                    const expired = claim.status === "expired" || (claim.status === "awaiting" && seconds === 0);
+                    return <div key={key} className="content-card" style={{marginBottom: 12}}>
+                      <div className="section-heading">
+                        <div><h3>{claim.kick_username} <small>• Giveaway #{claim.giveaway_id}</small></h3>
+                          <p>Draw #{claim.draw_id} • {claim.payout ? "Payout recorded" : expired ? "Claim expired: reroll available in history" : claim.status === "confirmed" ? "Claim confirmed" : "Waiting for Kick chat message"}</p>
+                        </div>
+                        {claim.status === "awaiting" && !expired && <strong>{seconds}s left</strong>}
+                      </div>
+                      <div className="table-actions" style={{alignItems:"center"}}>
+                        <span>Rainbet: <strong>{claim.rainbet_username || "Not registered"}</strong></span>
+                        <button className="secondary-button" onClick={() => void navigator.clipboard.writeText(claim.rainbet_username || "")} disabled={!claim.rainbet_username}>Copy Rainbet</button>
+                      </div>
+                      {expired && !claim.payout && <div className="table-actions">
+                        <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleOverrideExpiredClaim(claim)}>Approve Expired Claim Manually</button>
+                        <small>Or use Reroll in the giveaway history to select a different participant.</small>
+                      </div>}
+                      {claim.status === "confirmed" && <div className="table-actions" style={{marginTop:12, alignItems:"center"}}>
+                          <label>Amount <input type="number" min="0.01" step="0.01" placeholder="Amount" value={payoutAmounts[key] || ""}
+                            onChange={(e) => setPayoutAmounts((old) => ({...old,[key]:e.target.value}))}/></label>
+                          <label>Unit <select value={payoutUnits[key] || "INR"}
+                            onChange={(e) => setPayoutUnits((old) => ({...old,[key]:e.target.value}))}>
+                            <option value="INR">INR</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="POINTS">POINTS</option>
+                          </select></label>
+                          <button className="action-button" disabled={giveawayActionBusy} onClick={() => handleConfirmPayout(claim)}>Confirm Payout ✓</button>
+                        </div>}
+                    </div>;
+                  })}
+              </div>
+
+              </div>
+              </div>
+
+              <div className="content-card kcms-gw-history">
+                <button className="secondary-button" onClick={() => setHistoryExpanded(!historyExpanded)}>
+                  {historyExpanded ? "Hide" : "Show"} Giveaway History ({giveaways.length})
+                </button>
+                {historyExpanded && <div>
+                <div className="section-heading">
+                  <div>
+                    <h3>Giveaway History ({giveaways.length})</h3>
+                    <p>Previous and completed giveaways.</p>
+                  </div>
+                </div>
+
+                {giveaways.length === 0 ? (
+                  <p>No giveaway history yet.</p>
+                ) : (
+                  <div className="table-wrapper">
+                    <table className="streamer-table">
+                      <thead>
+                        <tr>
+                          <th>Keyword</th>
+                          <th>Entries</th>
+                          <th>Status</th>
+                          <th>Winner Rainbet</th>
+                          <th>Created</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {giveaways.map((giveaway) => (
+                          <tr key={giveaway.id}>
+                            <td>{giveaway.keyword}</td>
+                            <td>{giveaway.entry_count}</td>
+                            <td>
+                              <span className={`status ${
+                                giveaway.is_active ? "active-status" : "suspended-status"
+                              }`}>
+                                {giveaway.is_active ? "Active" : "Ended"}
+                              </span>
+                            </td>
+                            <td>{giveaway.winner_rainbet_username || "-"}</td>
+                            <td>
+                              {giveaway.created_at
+                                ? new Date(giveaway.created_at).toLocaleString()
+                                : "-"}
+                            </td>
+                            <td>
+                              <div className="table-actions">
+                                <button className="secondary-button" onClick={() => toggleHistoryEntries(giveaway.id)}>
+                                  {historyEntriesId === giveaway.id ? "Hide Entries" : "View Entries"}
+                                </button>
+                                {!giveaway.is_active && (giveaway.draw_count ?? 0) > 0 && <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleRerollGiveaway(giveaway.id)}>Reroll</button>}
+                                {!giveaway.is_active && <button className="danger-button" disabled={giveawayActionBusy} onClick={() => handleDeleteCompletedGiveaway(giveaway)}>Delete</button>}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {historyEntriesId !== null && (
+                  <div className="content-card" style={{ marginTop: 16 }}>
+                    <h3>Giveaway #{historyEntriesId} Participants ({historyEntries.length})</h3>
+                    {historyEntries.length === 0 ? <p>No entries recorded.</p> : (
+                      <div className="table-wrapper"><table className="streamer-table">
+                        <thead><tr><th>Kick Username</th><th>Rainbet Username</th><th>Entry Time</th></tr></thead>
+                        <tbody>{historyEntries.map((entry) => <tr key={entry.id}>
+                          <td>{entry.kick_username}</td><td>{entry.rainbet_username || "-"}</td>
+                          <td>{entry.entered_at ? new Date(entry.entered_at).toLocaleString() : "-"}</td>
+                        </tr>)}</tbody>
+                      </table></div>
+                    )}
+                  </div>
+                )}
+                </div>}
+              </div>
+            </>
+          )}
+
+          {!platform && page === "settings" && (
+            <>
+              <div className="welcome kcms-compact-welcome"><div className="eyebrow">INTEGRATIONS</div>
+                <h2>Streamer Settings</h2><p>Configure integrations and notification destinations here.</p></div>
+              <StreamerOnboarding />
+              <div className="content-card">
+                <h3>Discord Winner Announcements</h3>
+                <p>Choose the channel where payout confirmations will be announced. The Discord bot must have access.</p>
+                <p>Connected Discord server: {giveawayDiscordGuild || "Not configured"}</p>
+                <div className="table-actions" style={{alignItems:"center"}}>
+                  <select style={{maxWidth:360}} aria-label="Discord notification channel" value={giveawayDiscordChannel}
+                    onChange={(e) => setGiveawayDiscordChannel(e.target.value)}>
+                    <option value="">Select a Discord text channel</option>
+                    {giveawayDiscordChannel && !giveawayDiscordChannels.some(c => c.id === giveawayDiscordChannel) &&
+                      <option value={giveawayDiscordChannel}>Saved channel ID: {giveawayDiscordChannel}</option>}
+                    {giveawayDiscordChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
+                  </select>
+                  <button className="action-button" onClick={handleSaveGiveawayDiscordChannel}>Save Channel</button>
+                  <button className="secondary-button" onClick={() => void handleTestGiveawayDiscord()}>Send Test Notification</button>
+                </div>
+                {discordChannelLookupError && <p className="error-message">{discordChannelLookupError}</p>}
+              </div>
+
+              <div className="content-card">
+                <div className="section-heading"><div><h3>Discord Giveaway Delivery Status</h3>
+                  <p>Announcements are queued only after the payout is confirmed. The Discord bot must be running.</p></div>
+                  <button className="danger-button" disabled={giveawayNotifications.length === 0}
+                    onClick={() => void handleClearGiveawayDeliveryStatus()}>Clear Status</button></div>
+                {giveawayNotifications.length === 0 ? <p>No payout notifications queued yet. Confirm a winner payout first.</p> :
+                  <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Status</th><th>Destination</th><th>Message</th><th>Error / Action</th></tr></thead><tbody>
+                    {giveawayNotifications.map((item) => <tr key={item.id}>
+                      <td>{item.status} (attempts: {item.attempts})</td><td>{item.channel_id}</td><td>{item.content}</td>
+                      <td>{item.last_error || "—"}{item.status === "failed" && <button className="secondary-button" onClick={() => void handleRetryGiveawayNotification(item.id)}>Retry failed delivery</button>}</td>
+                    </tr>)}
+                  </tbody></table></div>}
+              </div>
+            </>
+          )}
+          {!platform && page === "bonus-hunts" && <HuntsTournamentsPage kind="hunts" />}
+          {!platform && page === "tournaments" && <HuntsTournamentsPage kind="tournaments" />}
+          {!platform && page === "commands" && <ChatCommandsPage />}
+          {!platform && page === "points-shop" && <PointsShopPage />}
+          {!platform && page === "slot-queue" && <SlotQueuePage />}
+        </section>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="login-page">
+      <section className="login-panel">
+        <div className="brand">KICK<span>MANAGER</span></div>
+        <div className="eyebrow">COMMUNITY MANAGEMENT PLATFORM</div>
+        <h1>Welcome back.</h1>
+        <p className="subtitle">
+          Sign in to access your management workspace.
+        </p>
+
+        <div className="login-tabs">
+          <button
+            className={mode === "streamer" ? "selected" : ""}
+            onClick={() => {
+              setMode("streamer");
+              setError("");
+            }}
+            type="button"
+          >
+            Streamer
+          </button>
+
+          <button
+            className={mode === "platform" ? "selected" : ""}
+            onClick={() => {
+              setMode("platform");
+              setError("");
+            }}
+            type="button"
+          >
+            Platform Owner
+          </button>
+        </div>
+
+        <form onSubmit={handleLogin}>
+          {mode === "streamer" && (
+            <label>
+              Streamer Slug
+              <input
+                value={streamerSlug}
+                onChange={(e) => setStreamerSlug(e.target.value)}
+                placeholder="your-streamer-slug"
+                required
+              />
+            </label>
+          )}
+
+          <label>
+            Username
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Enter your username"
+              autoComplete="username"
+              required
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              required
+            />
+          </label>
+
+          {error && <div className="error-message">{error}</div>}
+
+          <button className="submit-button" type="submit" disabled={loading}>
+            {loading ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+
+        <div className="login-footer">
+          Authorized dashboard accounts only. Community viewers do not have dashboard access.
+        </div>
+      </section>
+
+      <div className="login-decoration">
+        <div className="glow" />
+        <div className="decoration-content">
+          <div className="eyebrow">ONE PLATFORM. EVERY COMMUNITY.</div>
+          <h2>Run your community.<br />Your way.</h2>
+          <p>
+            Giveaways, engagement, rewards and management in one place.
+          </p>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+export default App;

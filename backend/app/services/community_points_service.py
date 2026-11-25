@@ -1,0 +1,86 @@
+﻿
+from sqlalchemy import func
+
+from backend.app.models.user import User
+from backend.app.models.points_account import PointsAccount
+
+
+def get_user_points(db, streamer_id: int, kick_username: str) -> int | None:
+    user = (
+        db.query(User)
+        .filter(
+            User.streamer_id == streamer_id,
+            User.kick_username.ilike(kick_username),
+            User.status == "approved",
+        )
+        .first()
+    )
+
+    if user is None:
+        return None
+
+    account = (
+        db.query(PointsAccount)
+        .filter(
+            PointsAccount.streamer_id == streamer_id,
+            PointsAccount.user_id == user.id,
+        )
+        .first()
+    )
+
+    return account.balance if account else 0
+
+
+def get_user_rank(db, streamer_id: int, kick_username: str):
+    user = (
+        db.query(User)
+        .filter(
+            User.streamer_id == streamer_id,
+            User.kick_username.ilike(kick_username),
+            User.status == "approved",
+        )
+        .first()
+    )
+
+    if user is None:
+        return None
+
+    account = (
+        db.query(PointsAccount)
+        .filter(
+            PointsAccount.streamer_id == streamer_id,
+            PointsAccount.user_id == user.id,
+        )
+        .first()
+    )
+
+    points = account.balance if account else 0
+
+    higher_count = (
+        db.query(func.count(PointsAccount.id))
+        .filter(
+            PointsAccount.streamer_id == streamer_id,
+            PointsAccount.balance > points,
+        )
+        .scalar()
+    )
+
+    return higher_count + 1, points
+
+
+def get_leaderboard(db, streamer_id: int, limit: int = 10):
+    return (
+        db.query(User, PointsAccount.balance)
+        .join(
+            PointsAccount,
+            (PointsAccount.user_id == User.id)
+            & (PointsAccount.streamer_id == User.streamer_id),
+        )
+        .filter(
+            User.streamer_id == streamer_id,
+            User.status == "approved",
+        )
+        .order_by(PointsAccount.balance.desc(), User.id.asc())
+        .limit(limit)
+        .all()
+    )

@@ -1,49 +1,51 @@
 
-import os
-
-from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import sessionmaker
 
-# Load environment variables from the project root
-BASE_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "../../../")
-)
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+from backend.app.core.config import get_settings
+from backend.app.database.base import Base
 
-# Database configuration
-DB_USER = os.getenv("DB_USER")
-DB_PASSWORD = os.getenv("DB_PASSWORD")
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_PORT = os.getenv("DB_PORT", "5432")
-DB_NAME = os.getenv("DB_NAME")
+settings = get_settings()
 
-if not all([DB_USER, DB_PASSWORD, DB_NAME]):
-    raise RuntimeError("Database configuration is incomplete. Check your .env file.")
+DATABASE_URL = settings.database_url
 
-DATABASE_URL = (
-    f"postgresql+psycopg://{DB_USER}:{DB_PASSWORD}"
-    f"@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-)
-
-# SQLAlchemy engine
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
 )
 
-# Database sessions
 SessionLocal = sessionmaker(
     autocommit=False,
     autoflush=False,
     bind=engine,
 )
 
-# Base class for database models
-Base = declarative_base()
 
-
-
-
-# Import models so SQLAlchemy can detect them
+# Import all models so SQLAlchemy can detect them.
+from backend.app.models.streamer import Streamer
 from backend.app.models.user import User
+from backend.app.models.audit_log import AuditLog
+from backend.app.models.system_setting import SystemSetting
+from backend.app.models.chat_command import ChatCommand
+from backend.app.models.discord_notification import DiscordNotification
+from backend.app.models.slot_call import SlotCall
+from backend.app.models.points_transaction import PointsTransaction
+from backend.app.models.points_account import PointsAccount
+from backend.app.models.shop_item import ShopItem
+from backend.app.models.shop_purchase import ShopPurchase
+from backend.app.models.giveaway import Giveaway
+from backend.app.models.giveaway_entry import GiveawayEntry
+from backend.app.models.giveaway_draw import GiveawayDraw
+from backend.app.models.notification_delivery import NotificationDelivery
+from backend.app.models.webhook_event import WebhookEvent
+from backend.app.models.config_history import ConfigHistory
+from backend.app.models.bonus_hunt import BonusHunt
+from backend.app.models.tournament import Tournament
+from backend.app.models.tournament_participant import TournamentParticipant
+from backend.app.models.kick_connection import KickConnection
+from backend.app.models.kick_oauth_state import KickOAuthState
+from backend.app.models.dashboard_session import DashboardSession
+from backend.app.models.discord_oauth_state import DiscordOAuthState
+from backend.app.models.dashboard_account import DashboardAccount
+from backend.app.models.platform_account import PlatformAccount
+from backend.app.models.platform_session import PlatformSession

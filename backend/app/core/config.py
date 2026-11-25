@@ -1,0 +1,136 @@
+
+import os
+from pathlib import Path
+from functools import lru_cache
+
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+
+BASE_DIR = Path(__file__).resolve().parents[3]
+
+
+def get_env_file() -> Path:
+    env_file = os.getenv("KICK_CM_ENV_FILE")
+
+    if env_file:
+        path = Path(env_file)
+        return path if path.is_absolute() else BASE_DIR / path
+
+    return BASE_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=get_env_file(),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=True,
+    )
+
+    APP_ENV: str = "development"
+
+    DB_USER: str
+    DB_PASSWORD: SecretStr
+    DB_HOST: str = "localhost"
+    DB_PORT: int = 5432
+    DB_NAME: str
+
+    DISCORD_BOT_TOKEN: SecretStr | None = None
+    DISCORD_GUILD_ID: int | None = None
+    COMMUNITY_OWNER_ROLE_ID: int | None = None
+    COMMUNITY_ADMIN_ROLE_ID: int | None = None
+    COMMUNITY_MODERATOR_ROLE_ID: int | None = None
+
+    KICK_CLIENT_ID: str | None = None
+    KICK_CLIENT_SECRET: SecretStr | None = None
+    KICK_REDIRECT_URI: str | None = None
+    KICK_BOT_REDIRECT_URI: str | None = None
+    KICK_TOKEN_ENCRYPTION_KEY: SecretStr | None = None
+
+    # Discord OAuth is reserved for future server connection onboarding.
+    DISCORD_CLIENT_ID: str | None = None
+    DISCORD_CLIENT_SECRET: SecretStr | None = None
+    DISCORD_REDIRECT_URI: str | None = None
+
+    # Streamer dashboard sessions.
+    DASHBOARD_SESSION_SECRET: SecretStr | None = None
+    DASHBOARD_SESSION_HTTPS_ONLY: bool = True
+    DASHBOARD_SESSION_MAX_AGE: int = 86400
+
+    # Separate Platform Owner sessions.
+    PLATFORM_SESSION_SECRET: SecretStr | None = None
+    PLATFORM_SESSION_MAX_AGE: int = 86400
+
+    @field_validator("APP_ENV")
+    @classmethod
+    def validate_environment(cls, value):
+        value = value.strip().lower()
+
+        if value not in ("development", "production"):
+            raise ValueError("APP_ENV must be development or production.")
+
+        return value
+
+    @property
+    def database_url(self):
+        return URL.create(
+            drivername="postgresql+psycopg",
+            username=self.DB_USER,
+            password=self.DB_PASSWORD.get_secret_value(),
+            host=self.DB_HOST,
+            port=self.DB_PORT,
+            database=self.DB_NAME,
+        )
+
+    def get_discord_bot_token(self):
+        return (
+            self.DISCORD_BOT_TOKEN.get_secret_value()
+            if self.DISCORD_BOT_TOKEN
+            else None
+        )
+
+    def get_kick_token_encryption_key(self):
+        if not self.KICK_TOKEN_ENCRYPTION_KEY:
+            raise RuntimeError(
+                "KICK_TOKEN_ENCRYPTION_KEY is required for Kick token encryption."
+            )
+
+        return self.KICK_TOKEN_ENCRYPTION_KEY.get_secret_value()
+
+    def get_discord_guild_id(self):
+        if self.DISCORD_GUILD_ID:
+            return self.DISCORD_GUILD_ID
+
+        if self.APP_ENV == "development":
+            print(
+                "WARNING: DISCORD_GUILD_ID is missing. "
+                "Using the previous development server ID."
+            )
+            return 1570708599720902678
+
+        raise RuntimeError("DISCORD_GUILD_ID is required in production.")
+
+    def safe_summary(self):
+        return {
+            "environment": self.APP_ENV,
+            "database_host": self.DB_HOST,
+            "database_name": self.DB_NAME,
+            "discord_configured": bool(self.DISCORD_BOT_TOKEN),
+            "discord_guild_configured": bool(self.DISCORD_GUILD_ID),
+            "kick_encryption_configured": bool(
+                self.KICK_TOKEN_ENCRYPTION_KEY
+            ),
+            "dashboard_session_configured": bool(
+                self.DASHBOARD_SESSION_SECRET
+            ),
+            "platform_session_configured": bool(
+                self.PLATFORM_SESSION_SECRET
+            ),
+        }
+
+
+@lru_cache
+def get_settings():
+    return Settings()

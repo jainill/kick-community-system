@@ -1,6 +1,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LayoutDashboard, UsersRound, Gift, Coins, ListOrdered, Dices, Trophy, Bot, Settings2, ScrollText, RadioTower, ShieldCheck } from "lucide-react";
 import {
+  api,
   platformLogin,
   streamerLogin,
   platformLogout,
@@ -47,10 +49,15 @@ import {
 } from "./services/api";
 import PointsShopPage from "./components/PointsShopPage";
 import SlotQueuePage from "./components/SlotQueuePage";
+import KickConnectionPanel from "./components/KickConnectionPanel";
+import SlotCallNotificationSettings from "./components/SlotCallNotificationSettings";
 import LiveKickChat from "./components/LiveKickChat";
 import ChatCommandsPage from "./components/ChatCommandsPage";
+import AuditLogsPage from "./components/AuditLogsPage";
 import StreamerOnboarding from "./components/StreamerOnboarding";
 import HuntsTournamentsPage, { StreamOverlay } from "./components/HuntsTournamentsPage";
+import TeamManagementPage from "./components/TeamManagementPage";
+import HuntPredictionsPage, { PredictionChannelSettings } from "./components/HuntPredictionsPage";
 import "./batch7.css";
 import "./index.css";
 
@@ -58,13 +65,16 @@ type LoginMode = "platform" | "streamer";
 type Page =
   | "overview"
   | "streamers"
+  | "audit-logs"
   | "community"
   | "giveaways"
   | "points-shop"
   | "slot-queue"
   | "settings"
+  | "team"
   | "commands"
   | "bonus-hunts"
+  | "predictions"
   | "tournaments";
 
 type Session = {
@@ -76,6 +86,7 @@ function App() {
   if (new URLSearchParams(window.location.search).has("overlay")) return <StreamOverlay />;
   const [mode, setMode] = useState<LoginMode>("streamer");
   const [session, setSession] = useState<Session | null>(null);
+  const [restoringSession, setRestoringSession] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [streamerSlug, setStreamerSlug] = useState("");
@@ -115,6 +126,7 @@ function App() {
   const [winnerReveal, setWinnerReveal] = useState<{label:string; until:number} | null>(null);
   const [revealedWinners, setRevealedWinners] = useState("");
   const [giveawayDiscordChannel, setGiveawayDiscordChannel] = useState("");
+  const [giveawayMessageTemplate,setGiveawayMessageTemplate] = useState("");
   const [giveawayDiscordGuild, setGiveawayDiscordGuild] = useState<string|null>(null);
   const [giveawayDiscordChannels, setGiveawayDiscordChannels] = useState<{id:string;name:string}[]>([]);
   const [discordChannelLookupError, setDiscordChannelLookupError] = useState("");
@@ -135,20 +147,32 @@ function App() {
     discord_guild_id: "",
   });
 
-  async function loadDashboardOverview() {
+  // An Overview response belongs only to the session/streamer that requested it.
+  // Never display cached or late responses from another tenant.
+  const overviewTenantRef = useRef<number | null>(null);
+
+  async function loadDashboardOverview(expectedStreamerId: number) {
     setLoadingOverview(true);
     setDashboardError("");
 
     try {
       const data = await getDashboardOverview();
+      if (overviewTenantRef.current !== expectedStreamerId) return;
+      if (data.streamer.id !== expectedStreamerId) {
+        setOverview(null);
+        setDashboardError("Overview tenant mismatch. Please sign out and sign back in.");
+        return;
+      }
       setOverview(data);
     } catch (err: any) {
-      setDashboardError(
-        err.response?.data?.detail ||
-          "Could not load dashboard overview."
-      );
+      if (overviewTenantRef.current === expectedStreamerId) {
+        setOverview(null);
+        setDashboardError(
+          err.response?.data?.detail || "Could not load dashboard overview."
+        );
+      }
     } finally {
-      setLoadingOverview(false);
+      if (overviewTenantRef.current === expectedStreamerId) setLoadingOverview(false);
     }
   }
   async function loadMembers() {
@@ -456,6 +480,47 @@ function App() {
       );
     }
   }
+  // Store only the selected account type, never credentials or session tokens.
+  function rememberMode(value: LoginMode | null) {
+    try {
+      if (value) localStorage.setItem("kcms.loginMode", value);
+      else localStorage.removeItem("kcms.loginMode");
+    } catch { /* Cookie authentication remains authoritative. */ }
+  }
+  function activateSession(selectedMode: LoginMode, data: any) {
+    overviewTenantRef.current = selectedMode === "streamer" ? data.streamer.id : null;
+    setOverview(null);
+    setLoadingOverview(selectedMode === "streamer");
+    setDashboardError("");
+    setMode(selectedMode);
+    setUsername(data.account?.username || data.username || "");
+    setStreamerSlug(data.streamer?.slug || "");
+    setSession({ mode: selectedMode, data });
+    const tabs: string[] = selectedMode === "streamer" ? (data.account?.tab_permissions || []) : [];
+    const firstTab = (["overview", "community", "giveaways", "slot-queue", "bonus-hunts", "predictions", "tournaments", "points-shop", "commands", "settings", "audit-logs"] as Page[]).find(t => tabs.includes(t));
+    setPage(selectedMode === "platform" || data.account?.role === "owner" ? "overview" : (firstTab || "overview"));
+    rememberMode(selectedMode);
+  }
+  useEffect(() => {
+    let cancelled = false;
+    async function restore() {
+      let saved: string | null = null;
+      try { saved = localStorage.getItem("kcms.loginMode"); } catch { /* unavailable */ }
+      try {
+        if (saved !== "platform" && saved !== "streamer") return;
+        const response = await api.get(saved === "platform" ? "/platform/auth/me" : "/auth/me");
+        if (!cancelled) activateSession(saved, response.data);
+      } catch (err: any) {
+        if (!cancelled) {
+          if ([401, 403].includes(err.response?.status)) rememberMode(null);
+          else setError("Could not restore your session. Sign in or refresh to retry.");
+        }
+      } finally { if (!cancelled) setRestoringSession(false); }
+    }
+    void restore();
+    return () => { cancelled = true; };
+  }, []);
+
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
     setLoading(true);
@@ -467,9 +532,8 @@ function App() {
           ? await platformLogin(username, password)
           : await streamerLogin(streamerSlug, username, password);
 
-      setSession({ mode, data });
+      activateSession(mode, data);
       setPassword("");
-      setPage("overview");
     } catch (err: any) {
       setError(
         err.response?.data?.detail ||
@@ -488,8 +552,15 @@ function App() {
         await streamerLogout();
       }
     } catch {
-      setDashboardError("Logout request failed.");
-    } finally {
+      setDashboardError("Logout request failed. Please retry.");
+      window.alert("Logout failed. Please retry before leaving this device.");
+      return;
+    }
+    {
+      rememberMode(null);
+      overviewTenantRef.current = null;
+      setOverview(null);
+      setLoadingOverview(false);
       setSession(null);
       setUsername("");
       setPassword("");
@@ -522,8 +593,9 @@ function App() {
     }
   }, [session]);
   useEffect(() => {
-    if (session?.mode === "streamer") {
-      loadDashboardOverview();
+    if (session?.mode === "streamer" &&
+        (session.data?.account?.role === "owner" || session.data?.account?.tab_permissions?.includes("overview"))) {
+      void loadDashboardOverview(session.data.streamer.id);
     }
   }, [session]);
 
@@ -543,6 +615,7 @@ function App() {
     if (session?.mode !== "streamer" || page !== "settings") return;
     void getGiveawayNotificationSettings().then((v) => {
       setGiveawayDiscordChannel(v.channel_id || "");
+      setGiveawayMessageTemplate(v.message_template || "");
       setGiveawayDiscordGuild(v.guild_id || null);
     }).catch((err:any) => setDashboardError(err.response?.data?.detail || "Could not load Discord notification settings."));
     void getGiveawayDiscordChannels().then((data) => {
@@ -612,11 +685,12 @@ function App() {
       setDashboardError("Enter a valid Discord channel ID (enable Discord Developer Mode to copy it)."); return;
     }
     try {
-      await setGiveawayNotificationSettings(giveawayDiscordChannel.trim());
+      await setGiveawayNotificationSettings(giveawayDiscordChannel.trim(), giveawayMessageTemplate);
       setDashboardError("");
       alert("Giveaway notification channel saved.");
     } catch (err:any) {
-      setDashboardError(err.response?.data?.detail || "Unable to configure Discord winner announcements.");
+      const detail = err.response?.data?.detail;
+      setDashboardError(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((item:any)=>String(item?.msg || "Invalid input")).join("; ") : "Unable to configure Discord winner announcements.");
     }
   }
 
@@ -633,7 +707,14 @@ function App() {
           if (page === "giveaways") await refreshGiveawaysSilent();
           else if (page === "overview") {
             const data = await getDashboardOverview();
-            if (!cancelled) setOverview(data);
+            const expectedStreamerId = session.data.streamer.id;
+            if (!cancelled && overviewTenantRef.current === expectedStreamerId) {
+              if (data.streamer.id === expectedStreamerId) setOverview(data);
+              else {
+                setOverview(null);
+                setDashboardError("Overview tenant mismatch. Please sign out and sign back in.");
+              }
+            }
           } else if (page === "community" && !editingMember) {
             const data = await getMembers({
               search: memberSearch || undefined,
@@ -752,8 +833,17 @@ function App() {
     }
   }
 
+  // Never render a stale protected section after account changes.
+  // API checks remain authoritative; this is only navigation hygiene.
+  const staffCan = (tab: string) => session?.mode === "streamer" &&
+    (session.data?.account?.role === "owner" || (session.data?.account?.tab_permissions || []).includes(tab));
+
+  if (restoringSession) return <div className="content-card" role="status">Checking your session...</div>;
+
   if (session) {
     const platform = session.mode === "platform";
+    const visibleOverview = session.mode === "streamer" &&
+      overview?.streamer.id === session.data?.streamer?.id ? overview : null;
 
     const activeCount = streamers.filter(
       (streamer) => streamer.is_active
@@ -763,85 +853,49 @@ function App() {
 
     return (
       <main className="dashboard">
-        <aside className="sidebar">
-          <div className="brand">
-            KICK<span>MANAGER</span>
-          </div>
-
+        <aside className="sidebar kcms-sidebar-v2">
+          <div className="brand">KICK<span>MANAGER</span></div>
           <div className="sidebar-label">WORKSPACE</div>
-
-          <button
-            className={`nav-item ${page === "overview" ? "active" : ""}`}
-            onClick={() => {
-              setPage("overview");
-              setSelectedStreamer(null);
-            }}
-          >
-            <span>â—ˆ</span> Overview
-          </button>
-
+          {(platform || staffCan("overview")) && <button className={`nav-item ${page === "overview" ? "active" : ""}`} onClick={() => {setPage("overview");setSelectedStreamer(null);}}><LayoutDashboard size={18} aria-hidden="true"/> Overview</button>}
           {platform ? (
-            <button
-              className={`nav-item ${page === "streamers" ? "active" : ""}`}
-              onClick={() => {
-                setPage("streamers");
-                setSelectedStreamer(null);
-              }}
-            >
-              <span>â™§</span> Streamers
-            </button>
-          ) : (
-            <>
-              <button
-                className={`nav-item ${page === "community" ? "active" : ""}`}
-                onClick={() => setPage("community")}
-              >
-                <span>â™§</span> Community
-              </button>
-              <button className={`nav-item ${page === "giveaways" ? "active" : ""}`} onClick={() => setPage("giveaways")}><span>â—‡</span> Giveaways</button>
-
-              <button
-                className={`nav-item ${page === "points-shop" ? "active" : ""}`}
-                onClick={() => setPage("points-shop")}
-              >
-                <span>◎</span> Points & Shop
-              </button>
-              <button
-                className={`nav-item ${page === "slot-queue" ? "active" : ""}`}
-                onClick={() => setPage("slot-queue")}
-              >
-                <span>â†—</span> Slot Queue
-              </button>
-              <button className={`nav-item ${page === "bonus-hunts" ? "active" : ""}`} onClick={() => setPage("bonus-hunts")}>🎰 Bonus Hunts</button>
-              <button className={`nav-item ${page === "tournaments" ? "active" : ""}`} onClick={() => setPage("tournaments")}>🏆 Tournaments</button>
-              <button className={`nav-item ${page === "commands" ? "active" : ""}`} onClick={() => setPage("commands")}><span>⌘</span> Commands & Timers</button>
-              <button className={`nav-item ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}><span>⚙</span> Settings</button>
-            </>
-          )}
-
-          <button className="logout-button" onClick={handleLogout}>
-            Log out
-          </button>
+            <button className={`nav-item ${page === "streamers" ? "active" : ""}`} onClick={() => {setPage("streamers");setSelectedStreamer(null);}}><UsersRound size={18} aria-hidden="true"/> Streamers</button>
+          ) : <>
+            {staffCan("community") && <button className={`nav-item ${page === "community" ? "active" : ""}`} onClick={() => setPage("community")}><UsersRound size={18} aria-hidden="true"/> Community</button>}
+            {staffCan("giveaways") && <button className={`nav-item ${page === "giveaways" ? "active" : ""}`} onClick={() => setPage("giveaways")}><Gift size={18} aria-hidden="true"/> Giveaways</button>}
+            {staffCan("points-shop") && <button className={`nav-item ${page === "points-shop" ? "active" : ""}`} onClick={() => setPage("points-shop")}><Coins size={18} aria-hidden="true"/> Points &amp; Shop</button>}
+            {staffCan("slot-queue") && <button className={`nav-item ${page === "slot-queue" ? "active" : ""}`} onClick={() => setPage("slot-queue")}><ListOrdered size={18} aria-hidden="true"/> Slot Queue</button>}
+            {staffCan("bonus-hunts") && <button className={`nav-item ${page === "bonus-hunts" ? "active" : ""}`} onClick={() => setPage("bonus-hunts")}><Dices size={18} aria-hidden="true"/> Bonus Hunts</button>}
+            {staffCan("predictions") && <button className={`nav-item ${page === "predictions" ? "active" : ""}`} onClick={() => setPage("predictions")}><Trophy size={18} aria-hidden="true"/> Discord Predictions</button>}
+            {staffCan("tournaments") && <button className={`nav-item ${page === "tournaments" ? "active" : ""}`} onClick={() => setPage("tournaments")}><Trophy size={18} aria-hidden="true"/> Tournaments</button>}
+            {staffCan("commands") && <button className={`nav-item ${page === "commands" ? "active" : ""}`} onClick={() => setPage("commands")}><Bot size={18} aria-hidden="true"/> Commands &amp; Timers</button>}
+            {session.data?.account?.role === "owner" && <button className={`nav-item ${page === "team" ? "active" : ""}`} onClick={() => setPage("team")}><ShieldCheck size={18} aria-hidden="true"/> Team Management</button>}
+            {staffCan("settings") && <button className={`nav-item ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}><Settings2 size={18} aria-hidden="true"/> Settings</button>}
+          </>}
+          {(platform || staffCan("audit-logs")) && <button className={`nav-item ${page === "audit-logs" ? "active" : ""}`} onClick={() => setPage("audit-logs")}><ScrollText size={18} aria-hidden="true"/> Audit Logs</button>}
+          {platform && <div className="kcms-sidebar-mode"><RadioTower size={14}/> Platform administration</div>}
+          <button className="logout-button" onClick={handleLogout}>Log out</button>
         </aside>
 
         <div className="kcms-live-layout kcms-platform-layout">
-        <section className="main-content">
+        <section className={`main-content kcms-page-${page} ${platform ? "kcms-mode-platform" : "kcms-mode-streamer"} ${["giveaways", "bonus-hunts", "tournaments"].includes(page) ? "" : "kcms-clean-layout"}`}>
           <header className="topbar">
             <div>
               <div className="eyebrow">
                 WORKSPACE / {page.toUpperCase()}
               </div>
               <h1>
-              {platform
+              {page === "audit-logs" ? "Audit Logs" : platform
                 ? page === "streamers"
                   ? "Streamer Management"
                   : "Platform Overview"
+                : page === "predictions" ? "Discord Predictions"
                 : page === "bonus-hunts" ? "Bonus Hunt Management"
                   : page === "tournaments" ? "Tournament Management"
                 : page === "community"
                   ? "Community Management"
                   : page === "commands"
                     ? "Commands & Timers"
+                  : page === "team" ? "Team Management"
                   : page === "settings"
                     ? "Settings"
                   : page === "giveaways"
@@ -857,7 +911,7 @@ function App() {
                 {(session.data?.username || username || "U")[0].toUpperCase()}
               </div>
               <div>
-                <strong>{session.data?.username || username}</strong>
+                <strong>Account: {session.data?.username || username}</strong>
                 <small>
                   {platform ? "Platform Owner" : "Streamer Account"}
                 </small>
@@ -901,6 +955,11 @@ function App() {
                 </div>
               </div>
 
+              <div className="kcms-owner-actions" aria-label="Platform administration shortcuts">
+                <button type="button" className="kcms-owner-action" onClick={() => { setPage("streamers"); setShowCreateForm(true); }}><UsersRound size={19}/><span><strong>Create streamer</strong><small>Provision an owner and workspace</small></span></button>
+                <button type="button" className="kcms-owner-action" onClick={() => setPage("streamers")}><Settings2 size={19}/><span><strong>Manage services</strong><small>Review, suspend or activate tenants</small></span></button>
+                <button type="button" className="kcms-owner-action" onClick={() => setPage("audit-logs")}><ScrollText size={19}/><span><strong>Platform audit</strong><small>Review operator and streamer actions</small></span></button>
+              </div>
               <div className="content-card">
                 <div className="section-heading">
                   <div>
@@ -920,7 +979,7 @@ function App() {
                   <div className="streamer-row" key={streamer.id}>
                     <div>
                       <strong>{streamer.name}</strong>
-                      <small>@{streamer.slug}</small>
+                      <small>Slug: {streamer.slug}</small>
                     </div>
                     <span className={`status ${streamer.is_active ? "active-status" : "suspended-status"}`}>
                       {streamer.is_active ? "Active" : "Suspended"}
@@ -1069,7 +1128,7 @@ function App() {
                     onClick={loadStreamers}
                     disabled={loadingStreamers}
                   >
-                    {loadingStreamers ? "Refreshing..." : "â†» Refresh"}
+                    {loadingStreamers ? "Refreshing..." : "Refresh"}
                   </button>
                 </div>
 
@@ -1198,11 +1257,14 @@ function App() {
             </>
           )}
 
-          {!platform && page === "overview" && (
+          {!platform && page !== "team" && !staffCan(page) &&
+            <div className="content-card" role="alert"><h3>Section unavailable</h3><p>This dashboard section is not enabled for your account. Contact your Streamer Owner.</p></div>}
+          {!platform && staffCan("overview") && page === "overview" && (
             <>
               <div className="welcome">
                 <div className="eyebrow">COMMUNITY CONTROL CENTER</div>
-                <h2>Your community, under control.</h2>
+                <h2>{session.data?.streamer?.name || "Your community"}</h2>
+                <p>Streamer workspace: {session.data?.streamer?.slug || "unknown"} (ID {session.data?.streamer?.id ?? "?"})</p>
                 <p>
                   Monitor registrations, rewards, giveaways and recent community activity.
                 </p>
@@ -1211,25 +1273,25 @@ function App() {
               <div className="stat-grid">
                 <div className="stat-card">
                   <span>Total Members</span>
-                  <strong>{loadingOverview ? "..." : overview?.members.total ?? 0}</strong>
+                  <strong>{loadingOverview ? "..." : visibleOverview?.members.total ?? "..."}</strong>
                   <small>Registered community members</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Approved Members</span>
-                  <strong>{loadingOverview ? "..." : overview?.members.approved ?? 0}</strong>
+                  <strong>{loadingOverview ? "..." : visibleOverview?.members.approved ?? "..."}</strong>
                   <small>Approved registrations</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Under Review</span>
-                  <strong>{loadingOverview ? "..." : overview?.members.review ?? 0}</strong>
+                  <strong>{loadingOverview ? "..." : visibleOverview?.members.review ?? "..."}</strong>
                   <small>Registrations needing review</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Active Giveaways</span>
-                  <strong>{loadingOverview ? "..." : overview?.giveaways.active ?? 0}</strong>
+                  <strong>{loadingOverview ? "..." : visibleOverview?.giveaways.active ?? "..."}</strong>
                   <small>Currently running</small>
                 </div>
               </div>
@@ -1240,7 +1302,7 @@ function App() {
                   <strong>
                     {loadingOverview
                       ? "..."
-                      : (overview?.points.total_issued ?? 0).toLocaleString()}
+                      : (visibleOverview?.points.total_issued ?? 0).toLocaleString()}
                   </strong>
                   <small>Total lifetime points earned</small>
                 </div>
@@ -1254,20 +1316,20 @@ function App() {
                   </div>
 
                     <button className="danger-button" onClick={() => void handleClearOverviewActivity()}
-                      disabled={!overview?.recent_activity.length}>Clear Logs</button>
+                      disabled={!visibleOverview?.recent_activity.length}>Clear Logs</button>
                     <button
                     className="secondary-button"
-                    onClick={loadDashboardOverview}
+                    onClick={() => void loadDashboardOverview(session.data.streamer.id)}
                     disabled={loadingOverview}
                   >
                     {loadingOverview ? "Refreshing..." : "Refresh"}
                   </button>
                 </div>
 
-                {loadingOverview && !overview ? (
+                {loadingOverview && !visibleOverview ? (
                   <p>Loading community activity...</p>
-                ) : overview?.recent_activity.length ? (
-                  overview.recent_activity.map((event) => (
+                ) : visibleOverview?.recent_activity.length ? (
+                  visibleOverview.recent_activity.map((event) => (
                     <div className="streamer-row" key={event.id}>
                       <div>
                         <strong>
@@ -1291,7 +1353,7 @@ function App() {
             </>
           )}
 
-          {!platform && page === "community" && (
+          {!platform && staffCan("community") && page === "community" && (
             <>
               <div className="welcome">
                 <div className="eyebrow">MEMBER MANAGEMENT</div>
@@ -1479,7 +1541,7 @@ function App() {
               )}
             </>
           )}
-          {!platform && page === "giveaways" && (
+          {!platform && staffCan("giveaways") && page === "giveaways" && (
             <>
               <div className="welcome">
                 <div className="eyebrow">COMMUNITY ENGAGEMENT</div>
@@ -1666,7 +1728,7 @@ function App() {
                     <button className="secondary-button" disabled={!revealedWinners} onClick={() => setRevealedWinners("")}>Reset Reel</button>
                   </div>
                 </section>
-                <LiveKickChat canSend={session.data?.role === "owner" || session.data?.role === "admin"} />
+                <LiveKickChat canSend={session.data?.account?.role === "owner" || session.data?.role === "admin"} />
               </div>
               <div className="kcms-gw-right">
               <div className="content-card kcms-gw-claims">
@@ -1790,25 +1852,33 @@ function App() {
             </>
           )}
 
-          {!platform && page === "settings" && (
+          {!platform && staffCan("settings") && page === "settings" && (
             <>
               <div className="welcome kcms-compact-welcome"><div className="eyebrow">INTEGRATIONS</div>
                 <h2>Streamer Settings</h2><p>Configure integrations and notification destinations here.</p></div>
               <StreamerOnboarding />
+              <KickConnectionPanel />
+              <SlotCallNotificationSettings />
+              {session.data?.account?.role === "owner" && <PredictionChannelSettings />}
               <div className="content-card">
-                <h3>Discord Winner Announcements</h3>
+                <h3>Discord Giveaway Winner Announcements</h3>
                 <p>Choose the channel where payout confirmations will be announced. The Discord bot must have access.</p>
-                <p>Connected Discord server: {giveawayDiscordGuild || "Not configured"}</p>
-                <div className="table-actions" style={{alignItems:"center"}}>
-                  <select style={{maxWidth:360}} aria-label="Discord notification channel" value={giveawayDiscordChannel}
+                <p>Discord server: {giveawayDiscordGuild ? "Connected" : "Not configured"}</p>
+                <div className="kcms-notification-form">
+                  <label>Discord notification channel
+                  <select aria-label="Discord notification channel" value={giveawayDiscordChannel}
                     onChange={(e) => setGiveawayDiscordChannel(e.target.value)}>
                     <option value="">Select a Discord text channel</option>
                     {giveawayDiscordChannel && !giveawayDiscordChannels.some(c => c.id === giveawayDiscordChannel) &&
-                      <option value={giveawayDiscordChannel}>Saved channel ID: {giveawayDiscordChannel}</option>}
+                      <option value={giveawayDiscordChannel}>Saved channel (unavailable)</option>}
                     {giveawayDiscordChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
-                  </select>
-                  <button className="action-button" onClick={handleSaveGiveawayDiscordChannel}>Save Channel</button>
-                  <button className="secondary-button" onClick={() => void handleTestGiveawayDiscord()}>Send Test Notification</button>
+                  </select></label>
+                  <label>Custom payout announcement (empty = original default)<textarea rows={4} maxLength={1200} value={giveawayMessageTemplate} onChange={e=>setGiveawayMessageTemplate(e.target.value)}/><small>Variables: {"{winner}, {kick_username}, {amount}, {unit}, {giveaway_id}"}</small></label>
+                  <div className="kcms-notification-actions">
+                    <button type="button" className="secondary-button kcms-notification-restore" onClick={()=>setGiveawayMessageTemplate("")}>Restore default</button>
+                    <button className="action-button" onClick={handleSaveGiveawayDiscordChannel}>Save Announcement Settings</button>
+                    <button className="secondary-button" onClick={() => void handleTestGiveawayDiscord()}>Send Test Notification</button>
+                  </div>
                 </div>
                 {discordChannelLookupError && <p className="error-message">{discordChannelLookupError}</p>}
               </div>
@@ -1828,11 +1898,14 @@ function App() {
               </div>
             </>
           )}
-          {!platform && page === "bonus-hunts" && <HuntsTournamentsPage kind="hunts" />}
-          {!platform && page === "tournaments" && <HuntsTournamentsPage kind="tournaments" />}
-          {!platform && page === "commands" && <ChatCommandsPage />}
-          {!platform && page === "points-shop" && <PointsShopPage />}
-          {!platform && page === "slot-queue" && <SlotQueuePage />}
+          {!platform && page === "team" && session.data?.account?.role === "owner" && <TeamManagementPage key={session.data?.streamer?.id + ":" + session.data?.username} />}
+          {page === "audit-logs" && (platform || staffCan("audit-logs")) && <AuditLogsPage mode={session.mode} streamers={streamers} />}
+          {!platform && staffCan("predictions") && page === "predictions" && <HuntPredictionsPage />}
+          {!platform && staffCan("bonus-hunts") && page === "bonus-hunts" && <HuntsTournamentsPage kind="hunts" />}
+          {!platform && staffCan("tournaments") && page === "tournaments" && <HuntsTournamentsPage kind="tournaments" />}
+          {!platform && staffCan("commands") && page === "commands" && <ChatCommandsPage />}
+          {!platform && staffCan("points-shop") && page === "points-shop" && <PointsShopPage />}
+          {!platform && staffCan("slot-queue") && page === "slot-queue" && <SlotQueuePage />}
         </section>
         </div>
       </main>

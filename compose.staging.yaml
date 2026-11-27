@@ -1,0 +1,66 @@
+# Local-only staging smoke test; not a production deployment.
+# Invoke with: docker compose --env-file .env.staging -f compose.staging.yaml up --build -d
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - kcms_staging_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  api:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+    restart: unless-stopped
+    env_file: .env.staging
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      APP_ENV: development
+      KICK_CM_ENV_FILE: /dev/null
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  bot:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+    command: ["python", "-m", "discord_bot.bot"]
+    restart: unless-stopped
+    env_file: .env.staging
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      APP_ENV: development
+      KICK_CM_ENV_FILE: /dev/null
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["bot"]
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.dashboard
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8088:80"
+    depends_on:
+      - api
+
+volumes:
+  kcms_staging_pg:

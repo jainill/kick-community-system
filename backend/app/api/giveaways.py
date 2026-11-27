@@ -8,7 +8,10 @@ from datetime import datetime, timezone
 from backend.app.services.audit_service import record_audit_log
 
 from backend.app.database.dependencies import get_db
-from backend.app.api.auth_dependencies import require_owner_or_admin
+from backend.app.api.auth_dependencies import require_owner_or_admin, require_roles
+
+# Live operations for trusted streamer moderators; financial/settings actions stay restricted.
+require_operational_roles = require_roles("owner", "admin", "moderator")
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.giveaway import Giveaway
 from backend.app.models.giveaway_entry import GiveawayEntry
@@ -44,7 +47,7 @@ class GiveawayPauseRequest(BaseModel):
 @router.post("")
 def start_giveaway(
     data: GiveawayConfiguration,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     try:
@@ -62,7 +65,7 @@ def start_giveaway(
 
 @router.get("/active")
 def get_active_giveaway(
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -94,7 +97,7 @@ def get_active_giveaway(
 
 @router.get("/history")
 def get_giveaway_history(
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaways = db.query(Giveaway).filter(
@@ -140,7 +143,7 @@ def get_giveaway_history(
 @router.post("/{giveaway_id}/end")
 def end_giveaway(
     giveaway_id: int,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -184,7 +187,7 @@ def end_giveaway(
 @router.get("/{giveaway_id}/entries")
 def get_giveaway_entries(
     giveaway_id: int,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -236,7 +239,7 @@ def get_giveaway_entries(
 def remove_giveaway_entry(
     giveaway_id: int,
     entry_id: int,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -274,7 +277,7 @@ def remove_giveaway_entry(
 @router.delete("/{giveaway_id}/entries")
 def clear_giveaway_entries(
     giveaway_id: int,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -359,7 +362,7 @@ def delete_completed_giveaway(
 
 @router.patch("/{giveaway_id}/pause")
 def pause_giveaway(giveaway_id: int, data: GiveawayPauseRequest,
-                   account: DashboardAccount = Depends(require_owner_or_admin),
+                   account: DashboardAccount = Depends(require_operational_roles),
                    db: Session = Depends(get_db)):
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
@@ -378,7 +381,7 @@ def pause_giveaway(giveaway_id: int, data: GiveawayPauseRequest,
 
 @router.post("/{giveaway_id}/entries/{entry_id}/exclude")
 def exclude_giveaway_entry(giveaway_id: int, entry_id: int,
-                           account: DashboardAccount = Depends(require_owner_or_admin),
+                           account: DashboardAccount = Depends(require_operational_roles),
                            db: Session = Depends(get_db)):
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
@@ -406,7 +409,7 @@ def exclude_giveaway_entry(giveaway_id: int, entry_id: int,
 
 @router.delete("/{giveaway_id}/exclusions/{user_id}")
 def restore_giveaway_participant(giveaway_id: int, user_id: int,
-                                account: DashboardAccount = Depends(require_owner_or_admin),
+                                account: DashboardAccount = Depends(require_operational_roles),
                                 db: Session = Depends(get_db)):
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
@@ -429,7 +432,7 @@ def restore_giveaway_participant(giveaway_id: int, user_id: int,
 
 @router.post("/{giveaway_id}/draw")
 def draw_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawRequest(),
-                account: DashboardAccount = Depends(require_owner_or_admin),
+                account: DashboardAccount = Depends(require_operational_roles),
                 db: Session = Depends(get_db)):
     try:
         result = draw_giveaway_winner(db, account.streamer_id, giveaway_id,
@@ -442,7 +445,7 @@ def draw_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawReques
 
 @router.post("/{giveaway_id}/reroll")
 def reroll_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawRequest(),
-                  account: DashboardAccount = Depends(require_owner_or_admin),
+                  account: DashboardAccount = Depends(require_operational_roles),
                   db: Session = Depends(get_db)):
     try:
         result = draw_giveaway_winner(db, account.streamer_id, giveaway_id,
@@ -456,7 +459,7 @@ def reroll_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawRequ
 @router.get("/{giveaway_id}/draw")
 def get_giveaway_draw(
     giveaway_id: int,
-    account: DashboardAccount = Depends(require_owner_or_admin),
+    account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
     giveaway = db.query(Giveaway).filter(
@@ -496,7 +499,7 @@ class GiveawayPayoutRequest(BaseModel):
 
 
 @router.get("/winner-claims")
-def get_winner_claims(account: DashboardAccount = Depends(require_owner_or_admin),
+def get_winner_claims(account: DashboardAccount = Depends(require_operational_roles),
                       db: Session = Depends(get_db)):
     return {"success": True, "claims": list_claims(db, account.streamer_id)}
 
@@ -514,6 +517,7 @@ def confirm_giveaway_payout(data: GiveawayPayoutRequest,
 
 class GiveawayNotificationSettings(BaseModel):
     channel_id: str = Field(pattern=r"^[0-9]{15,25}$")
+    message_template: str | None = Field(default=None,max_length=1200)
 
 
 @router.get("/notification-channels")
@@ -592,7 +596,8 @@ def get_giveaway_notification_settings(
         DiscordNotification.event_type == 'giveaway_winner').first()
     return {'guild_id': streamer.discord_guild_id if streamer else None,
             'channel_id': config.channel_id if config else '',
-            'enabled': bool(config and config.enabled)}
+            'enabled': bool(config and config.enabled),
+            'message_template': (config.options or {}).get('payout_template','') if config else ''}
 
 
 @router.put("/notification-settings")
@@ -616,6 +621,8 @@ def set_giveaway_notification_settings(data: GiveawayNotificationSettings,
         config.guild_id = streamer.discord_guild_id
         config.channel_id = data.channel_id
         config.enabled = True
+    if data.message_template is not None:
+        config.options = {**(config.options or {}), "payout_template": data.message_template.strip()}
     record_audit_log(db, streamer_id=account.streamer_id,
         action='giveaway_notification_channel_updated', actor_role=account.role,
         target_type='discord_notification', target_id=config.id,

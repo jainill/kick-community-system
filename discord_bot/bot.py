@@ -1,4 +1,5 @@
 from discord_bot.notification_worker import attach_notification_worker
+from discord_bot.hunt_predictions import attach_hunt_prediction_worker, PermanentPredictionView, PERMANENT_MESSAGE
 
 from backend.app.core.config import get_settings
 from backend.app.database.connection import SessionLocal
@@ -35,6 +36,7 @@ class CommunityBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
 
     async def setup_hook(self):
+        self.add_view(RegistrationView())
         await self.tree.sync()  # Global commands for every connected streamer guild.
         if GUILD_ID:
             guild = Object(id=GUILD_ID)
@@ -42,6 +44,7 @@ class CommunityBot(discord.Client):
             await self.tree.sync(guild=guild)
         print("Global Discord slash commands synchronized!")
         attach_notification_worker(self)
+        attach_hunt_prediction_worker(self)
 
     async def on_ready(self):
         print(f"Bot connected as: {self.user}")
@@ -134,12 +137,121 @@ class RegistrationModal(discord.ui.Modal, title="Community Registration"):
             db.close()
 
 
-@bot.tree.command(
-    name="register",
-    description="Register your Kick and Rainbet usernames."
-)
-async def register(interaction: discord.Interaction):
-    await interaction.response.send_modal(RegistrationModal())
+class RegistrationView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Register", style=discord.ButtonStyle.primary,
+                       custom_id="kcms:register:open")
+    async def register_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.guild_id is None:
+            await interaction.response.send_message("Use this button inside your server.", ephemeral=True)
+            return
+        await interaction.response.send_modal(RegistrationModal())
+
+
+@bot.tree.command(name="setup_registration", description="Post the registration button in this channel (server admins only).")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+async def setup_registration(interaction: discord.Interaction):
+    if not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+        await interaction.response.send_message("Server administrator required.", ephemeral=True)
+        return
+    if interaction.channel is None or not hasattr(interaction.channel, "send"):
+        await interaction.response.send_message("Choose a text channel.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    db = SessionLocal()
+    try:
+        from backend.app.models.streamer import Streamer
+        streamer = db.query(Streamer).filter_by(discord_guild_id=str(interaction.guild_id), is_active=True).first()
+        if streamer is None:
+            await interaction.followup.send("This server isn't connected to an active KCMS streamer.", ephemeral=True)
+            return
+        # Reuse a pinned registration message when possible instead of flooding the channel.
+        from backend.app.models.system_setting import SystemSetting
+        setting = db.query(SystemSetting).filter_by(streamer_id=streamer.id, category="discord_registration", key="message").first()
+        existing = setting.value if setting else None
+        msg = None
+        if isinstance(existing, dict) and str(existing.get("channel_id")) == str(interaction.channel_id):
+            try:
+                msg = await interaction.channel.fetch_message(int(existing["message_id"]))
+            except (discord.NotFound, ValueError, KeyError):
+                pass
+        if msg:
+            await msg.edit(content="**Community Registration**\nPress Register to enter your Kick and Rainbet usernames.", view=RegistrationView())
+        else:
+            msg = await interaction.channel.send("**Community Registration**\nPress Register to enter your Kick and Rainbet usernames.", view=RegistrationView())
+        value = {"channel_id": str(interaction.channel_id), "message_id": str(msg.id)}
+        if setting:
+            setting.value = value
+        else:
+            db.add(SystemSetting(streamer_id=streamer.id, category="discord_registration", key="message", value=value))
+        db.commit()
+        await interaction.followup.send("Registration button is ready in this channel.", ephemeral=True)
+    except Exception:
+        db.rollback()
+        await interaction.followup.send("Couldn't set up registration; check the bot log.", ephemeral=True)
+        raise
+    finally:
+        db.close()
+
+
+@bot.tree.command(name="setup_predictions", description="Post permanent prediction buttons in the configured channel (admins only).")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+async def setup_predictions(interaction: discord.Interaction):
+    if not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+        await interaction.response.send_message("Server administrator required.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    from backend.app.models.streamer import Streamer
+    from backend.app.models.system_setting import SystemSetting
+    from backend.app.models.hunt_prediction import HuntPrediction
+    db = SessionLocal()
+    try:
+        streamers = db.query(Streamer).filter_by(discord_guild_id=str(interaction.guild_id), is_active=True).limit(2).all()
+        if len(streamers) != 1:
+            await interaction.followup.send("Connect exactly one active KCMS streamer to this server first.", ephemeral=True)
+            return
+        streamer = streamers[0]
+        channel = db.query(SystemSetting).filter_by(streamer_id=streamer.id, category="hunt_predictions", key="discord_channel_id").first()
+        if not channel or str(channel.value) != str(interaction.channel_id) or not hasattr(interaction.channel, "send"):
+            await interaction.followup.send("Save this prediction channel in KCMS Settings first.", ephemeral=True)
+            return
+        if db.query(HuntPrediction).filter(HuntPrediction.streamer_id == streamer.id, HuntPrediction.status.in_(["open", "publishing"])).first():
+            await interaction.followup.send("Close the current predictions before setting up permanent buttons.", ephemeral=True)
+            return
+        setting = db.query(SystemSetting).filter_by(streamer_id=streamer.id, category="hunt_predictions", key="permanent_message").first()
+        saved = setting.value if setting else None
+        previous = db.query(HuntPrediction).filter(HuntPrediction.streamer_id == streamer.id,
+            HuntPrediction.guild_id == str(interaction.guild_id), HuntPrediction.channel_id == str(interaction.channel_id), HuntPrediction.message_id.isnot(None)).order_by(HuntPrediction.id.desc()).first()
+        message_id = saved.get("message_id") if isinstance(saved, dict) and str(saved.get("channel_id")) == str(interaction.channel_id) else (previous.message_id if previous else None)
+        msg = None
+        if message_id:
+            try:
+                msg = await interaction.channel.fetch_message(int(message_id))
+                if msg.author.id != bot.user.id:
+                    msg = None
+            except discord.NotFound:
+                pass
+        if msg:
+            await msg.edit(content=PERMANENT_MESSAGE, view=PermanentPredictionView(), allowed_mentions=discord.AllowedMentions.none())
+        else:
+            msg = await interaction.channel.send(PERMANENT_MESSAGE, view=PermanentPredictionView(), allowed_mentions=discord.AllowedMentions.none())
+        value = {"channel_id": str(interaction.channel_id), "message_id": str(msg.id)}
+        if setting:
+            setting.value = value
+        else:
+            db.add(SystemSetting(streamer_id=streamer.id, category="hunt_predictions", key="permanent_message", value=value))
+        db.commit()
+        await interaction.followup.send("Permanent prediction buttons are ready. Publish a planned hunt from the dashboard to open guesses.", ephemeral=True)
+    except Exception:
+        db.rollback()
+        await interaction.followup.send("Prediction setup failed. Check the bot terminal.", ephemeral=True)
+        raise
+    finally:
+        db.close()
 
 
 if not TOKEN:

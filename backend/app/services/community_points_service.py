@@ -1,4 +1,4 @@
-﻿
+
 from sqlalchemy import func
 
 from backend.app.models.user import User
@@ -56,22 +56,31 @@ def get_user_rank(db, streamer_id: int, kick_username: str):
 
     points = account.balance if account else 0
 
+    # Match leaderboard eligibility: unapproved accounts must not affect ranks.
     higher_count = (
-        db.query(func.count(PointsAccount.id))
+        db.query(func.count(User.id))
+        .outerjoin(
+            PointsAccount,
+            (PointsAccount.user_id == User.id)
+            & (PointsAccount.streamer_id == User.streamer_id),
+        )
         .filter(
-            PointsAccount.streamer_id == streamer_id,
-            PointsAccount.balance > points,
+            User.streamer_id == streamer_id,
+            User.status == "approved",
+            func.coalesce(PointsAccount.balance, 0) > points,
         )
         .scalar()
     )
 
-    return higher_count + 1, points
+    return int(higher_count or 0) + 1, points
 
 
 def get_leaderboard(db, streamer_id: int, limit: int = 10):
+    # Approved members without an account have zero points, not no rank.
+    balance = func.coalesce(PointsAccount.balance, 0).label("balance")
     return (
-        db.query(User, PointsAccount.balance)
-        .join(
+        db.query(User, balance)
+        .outerjoin(
             PointsAccount,
             (PointsAccount.user_id == User.id)
             & (PointsAccount.streamer_id == User.streamer_id),
@@ -80,7 +89,7 @@ def get_leaderboard(db, streamer_id: int, limit: int = 10):
             User.streamer_id == streamer_id,
             User.status == "approved",
         )
-        .order_by(PointsAccount.balance.desc(), User.id.asc())
+        .order_by(balance.desc(), User.id.asc())
         .limit(limit)
         .all()
     )

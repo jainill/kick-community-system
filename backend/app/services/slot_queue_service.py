@@ -1,8 +1,9 @@
-﻿"""Streamer-scoped slot queue and Discord delivery outbox."""
+"""Streamer-scoped slot queue and Discord delivery outbox."""
 from datetime import datetime, timezone
 from math import ceil
 from sqlalchemy import func
 from backend.app.models.user import User
+from backend.app.models.streamer import Streamer
 from backend.app.models.slot_queue import StreamerChatSettings, SlotRequest, SlotCooldown
 from backend.app.models.discord_notification import DiscordNotification
 from backend.app.models.notification_delivery import NotificationDelivery
@@ -37,13 +38,28 @@ def submit_slot_request(db, streamer_id: int, kick_username: str,
                         slot_name: str, kick_message_id: str | None = None):
     username = kick_username.strip()
     slot = slot_name.strip()
+    if not username or len(username) > 100:
+        return "Please provide a valid Kick username."
     if not slot or len(slot) > 150:
         return "Please provide a valid slot name."
     if kick_message_id is not None and len(str(kick_message_id)) > 100:
         return "Invalid Kick message ID."
     try:
-        # Serialize calls from the same member so parallel webhook deliveries
-        # cannot bypass their cooldown.
+        # Initialize settings before taking any locks: get_slot_settings may
+        # commit when creating the default row, and commits release row locks.
+        settings = get_slot_settings(db, streamer_id)
+
+        # Serialize all slot submissions within this streamer. This protects
+        # message-ID deduplication and queue position without a schema change,
+        # including simultaneous deliveries for different viewers.
+        streamer = db.query(Streamer).filter(
+            Streamer.id == streamer_id,
+            Streamer.is_active.is_(True),
+        ).with_for_update().first()
+        if streamer is None:
+            db.rollback()
+            return "Slot requests are not available for this channel."
+
         user = db.query(User).filter(
             User.streamer_id == streamer_id,
             User.kick_username.ilike(username),
@@ -62,7 +78,6 @@ def submit_slot_request(db, streamer_id: int, kick_username: str,
                 db.rollback()
                 return "This slot request was already received."
 
-        settings = get_slot_settings(db, streamer_id)
         minutes = settings.cooldown_minutes
         cooldown = db.query(SlotCooldown).filter(
             SlotCooldown.streamer_id == streamer_id,

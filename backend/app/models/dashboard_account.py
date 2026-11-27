@@ -4,6 +4,7 @@ from sqlalchemy import (
     Integer,
     String,
     Boolean,
+    JSON,
     DateTime,
     ForeignKey,
     UniqueConstraint,
@@ -37,7 +38,10 @@ class DashboardAccount(Base):
 
     password_hash = Column(String(255), nullable=False)
 
-    role = Column(String(20), nullable=False, default="admin")
+    # Null means the default moderator policy; owners bypass tab restrictions.
+    tab_permissions = Column(JSON, nullable=True)
+
+    role = Column(String(20), nullable=False, default="moderator")
 
     is_active = Column(Boolean, nullable=False, default=True)
 

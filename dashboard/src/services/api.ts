@@ -1,7 +1,7 @@
 import axios from "axios";
 
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "http://localhost:8000",
+  baseURL: import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "/api"),
   withCredentials: true,
   headers: { "Content-Type": "application/json" },
 });
@@ -476,12 +476,12 @@ export async function confirmGiveawayPayout(draw_id: number, user_id: number, am
 }
 
 
-export async function getGiveawayNotificationSettings(): Promise<{guild_id:string|null;channel_id:string;enabled:boolean}> {
+export async function getGiveawayNotificationSettings(): Promise<{guild_id:string|null;channel_id:string;enabled:boolean;message_template?:string}> {
   const response = await api.get("/giveaways/notification-settings");
   return response.data;
 }
-export async function setGiveawayNotificationSettings(channel_id: string) {
-  const response = await api.put("/giveaways/notification-settings", { channel_id });
+export async function setGiveawayNotificationSettings(channel_id: string, message_template?: string) {
+  const response = await api.put("/giveaways/notification-settings", { channel_id, message_template });
   return response.data;
 }
 
@@ -534,7 +534,7 @@ export async function clearGiveawayDeliveryStatus() {
 export type CustomChatCommand = {
   id: number; name: string; aliases: string[]; response: string; description: string;
   permission: "viewer" | "moderator" | "broadcaster";
-  cooldown_seconds: number; enabled: boolean; timer_minutes: number;
+  cooldown_seconds: number; enabled: boolean; timer_minutes: number; timer_seconds?: number;
 };
 export type CustomChatCommandInput = Omit<CustomChatCommand, "id">;
 export async function getCustomChatCommands(): Promise<{commands:CustomChatCommand[]}> {
@@ -545,4 +545,58 @@ export async function saveCustomChatCommand(data:CustomChatCommandInput, id?:num
 }
 export async function deleteCustomChatCommand(id:number) {
   return (await api.delete(`/dashboard/chat-commands/${id}`)).data;
+}
+
+// Read-only, authenticated audit log endpoints. Keep data scoped on the backend.
+export type KcmsAuditLog = {
+  id: number; streamer_id: number | null; action: string; target_type: string | null;
+  target_id: string | null; actor_role: string | null; source: string | null;
+  created_at: string | null;
+};
+export async function getAuditLogHistory(mode: "platform" | "streamer", streamerId?: number) {
+  const endpoint = mode === "platform" ? "/platform/audit-logs" : "/dashboard/audit-logs";
+  const response = await api.get<{success: boolean; audit_logs: KcmsAuditLog[]}>(endpoint, {
+    params: mode === "platform" && streamerId ? {streamer_id: streamerId, limit: 200} : {limit: 200},
+  });
+  return response.data.audit_logs;
+}
+
+
+// Streamer Owner-only Team Management endpoints.
+export type TeamAccount = {
+  id: number;
+  username: string;
+  role: "owner" | "admin" | "moderator";
+  tab_permissions: string[];
+  is_active: boolean;
+  created_at: string | null;
+};
+
+export async function listTeamAccounts(): Promise<{ success: boolean; accounts: TeamAccount[] }> {
+  const response = await api.get("/dashboard/accounts");
+  return response.data;
+}
+
+export async function createTeamAccount(payload: {
+  username: string; password: string; role: "moderator";
+}): Promise<{ success: boolean; account: TeamAccount }> {
+  const response = await api.post("/dashboard/accounts", payload);
+  return response.data;
+}
+
+export async function setTeamAccountActive(accountId: number, isActive: boolean) {
+  const response = await api.patch(`/dashboard/accounts/${accountId}/status`, null, {
+    params: { is_active: isActive },
+  });
+  return response.data;
+}
+
+export async function updateTeamPermissions(accountId: number, tabs: string[]) {
+  const response = await api.put(`/dashboard/accounts/${accountId}/permissions`, { tabs });
+  return response.data;
+}
+
+export async function resetTeamPassword(accountId: number, password: string) {
+  const response = await api.post(`/dashboard/accounts/${accountId}/reset-password`, { password });
+  return response.data;
 }

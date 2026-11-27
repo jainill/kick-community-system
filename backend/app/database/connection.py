@@ -49,3 +49,5 @@ from backend.app.models.discord_oauth_state import DiscordOAuthState
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.platform_account import PlatformAccount
 from backend.app.models.platform_session import PlatformSession
+
+from backend.app.models.hunt_prediction import HuntPrediction, HuntPredictionGuess

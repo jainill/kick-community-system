@@ -6,6 +6,7 @@ from functools import lru_cache
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
+from urllib.parse import urlsplit
 
 
 BASE_DIR = Path(__file__).resolve().parents[3]
@@ -30,6 +31,32 @@ class Settings(BaseSettings):
     )
 
     APP_ENV: str = "development"
+    DASHBOARD_PUBLIC_URL: str | None = None
+    DASHBOARD_CORS_ORIGINS: str | None = None
+
+    def dashboard_url(self):
+        value = self.DASHBOARD_PUBLIC_URL or ("http://localhost:5173" if self.APP_ENV == "development" else "")
+        return self._validate_origin(value)
+
+    def _validate_origin(self, value):
+        value = value.strip().rstrip("/")
+        p = urlsplit(value)
+        if (p.scheme not in ("http", "https") or not p.hostname or p.username or p.password
+                or p.path or p.query or p.fragment or any(c.isspace() for c in value)):
+            raise ValueError("Dashboard URL must be an HTTP(S) origin without a path")
+        if self.APP_ENV == "production" and (p.scheme != "https" or p.hostname in ("localhost", "127.0.0.1", "::1")):
+            raise ValueError("Production dashboard requires a public HTTPS origin")
+        return value
+
+    def cors_origins(self):
+        urls = [self.dashboard_url()]
+        if self.APP_ENV == "development":
+            urls.extend(["http://localhost:5173", "http://127.0.0.1:5173"])
+        if self.DASHBOARD_CORS_ORIGINS:
+            urls.extend(self._validate_origin(x) for x in self.DASHBOARD_CORS_ORIGINS.split(","))
+        if self.APP_ENV == "production" and not self.DASHBOARD_SESSION_HTTPS_ONLY:
+            raise ValueError("Production requires secure session cookies")
+        return list(dict.fromkeys(urls))
 
     DB_USER: str
     DB_PASSWORD: SecretStr

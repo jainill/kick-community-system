@@ -22,21 +22,17 @@ def normalized_name(raw):
     return name
 
 def validate_command(db, streamer_id, name, aliases, exclude_id=None):
-    from backend.app.services.slot_queue_service import get_slot_settings
-    slot = get_slot_settings(db, streamer_id)
-    blocked = RESERVED | {slot.slot_command.lower()}
+    # Import lazily: the built-in router shares our name normalization and badge helper.
+    from backend.app.services.builtin_chat_commands import occupied_triggers, check_new_triggers, triggers
     own = [normalized_name(name)] + [normalized_name(a) for a in aliases]
     if len(own) != len(set(own)):
         raise ValueError('Duplicate command name or alias.')
-    if set(own) & blocked:
-        raise ValueError('This command name is reserved for a built-in KCMS command.')
-    existing = db.query(ChatCommand).filter(ChatCommand.streamer_id == streamer_id).all()
-    for cmd in existing:
-        if cmd.id == exclude_id:
-            continue
-        used = {cmd.name.lower()} | {a.lower() for a in (cmd.aliases or [])}
-        if set(own) & used:
-            raise ValueError('This name or alias is already used by another command.')
+    previous = set()
+    if exclude_id is not None:
+        current = db.query(ChatCommand).filter_by(streamer_id=streamer_id, id=exclude_id).first()
+        if current is not None:
+            previous = triggers({'name': current.name, 'aliases': current.aliases or []})
+    check_new_triggers(own, previous, occupied_triggers(db, streamer_id, exclude_custom=exclude_id))
     return own[0], own[1:]
 
 def _is_moderator(sender):

@@ -19,6 +19,7 @@ from backend.app.models.points_transaction import PointsTransaction
 from backend.app.models.shop_item import ShopItem
 from backend.app.models.shop_purchase import ShopPurchase
 from backend.app.services.audit_service import record_audit_log
+from backend.app.services.builtin_chat_commands import lock_command_namespace, validate_shop_trigger
 
 
 router = APIRouter(
@@ -111,9 +112,10 @@ def points_leaderboard(
     account: DashboardAccount = Depends(read_access),
     db: Session = Depends(get_db),
 ):
+    balance = func.coalesce(PointsAccount.balance, 0)
     results = (
         db.query(User, PointsAccount)
-        .join(
+        .outerjoin(
             PointsAccount,
             (PointsAccount.user_id == User.id)
             & (PointsAccount.streamer_id == User.streamer_id),
@@ -122,10 +124,7 @@ def points_leaderboard(
             User.streamer_id == account.streamer_id,
             User.status == "approved",
         )
-        .order_by(
-            PointsAccount.balance.desc(),
-            User.id.asc(),
-        )
+        .order_by(balance.desc(), User.id.asc())
         .limit(limit)
         .all()
     )
@@ -138,9 +137,9 @@ def points_leaderboard(
                 "user_id": user.id,
                 "kick_username": user.kick_username,
                 "rainbet_username": user.rainbet_username,
-                "balance": points.balance,
-                "lifetime_earned": points.lifetime_earned,
-                "lifetime_spent": points.lifetime_spent,
+                "balance": points.balance if points else 0,
+                "lifetime_earned": points.lifetime_earned if points else 0,
+                "lifetime_spent": points.lifetime_spent if points else 0,
             }
             for index, (user, points) in enumerate(results)
         ],
@@ -383,6 +382,12 @@ def create_shop_item(
     if not name:
         raise HTTPException(400, "Item name cannot be empty.")
 
+    lock_command_namespace(db, account.streamer_id)
+    try:
+        purchase_trigger = validate_shop_trigger(db, account.streamer_id, payload.purchase_command)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
     existing = db.query(ShopItem).filter(
         ShopItem.streamer_id == account.streamer_id,
         func.lower(ShopItem.name) == name.lower(),
@@ -396,6 +401,7 @@ def create_shop_item(
         **{
             **payload.dict(),
             "name": name,
+            "purchase_command": purchase_trigger,
         },
     )
 
@@ -434,6 +440,7 @@ def update_shop_item(
     account: DashboardAccount = Depends(require_owner_or_admin),
     db: Session = Depends(get_db),
 ):
+    lock_command_namespace(db, account.streamer_id)
     item = db.query(ShopItem).filter(
         ShopItem.id == item_id,
         ShopItem.streamer_id == account.streamer_id,
@@ -443,6 +450,11 @@ def update_shop_item(
         raise HTTPException(404, "Shop item not found.")
 
     changes = payload.dict(exclude_unset=True)
+    if "purchase_command" in changes:
+        try:
+            changes["purchase_command"] = validate_shop_trigger(db, account.streamer_id, changes["purchase_command"], item)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     if "name" in changes:
         changes["name"] = changes["name"].strip()

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   getPointsOverview,
   getPointsMembers,
@@ -65,6 +65,7 @@ export default function PointsShopPage() {
   const [notice, setNotice] = useState("");
   const [memberSearch, setMemberSearch] = useState("");
   const [purchaseStatus, setPurchaseStatus] = useState<PurchaseStatus>("all");
+  const [purchaseSearch, setPurchaseSearch] = useState("");
   const [selectedMember, setSelectedMember] = useState<PointsMember | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustDescription, setAdjustDescription] = useState("");
@@ -193,7 +194,10 @@ export default function PointsShopPage() {
   }
 
   async function changePurchase(purchase: ShopPurchase, action: "fulfill" | "refund") {
-    if (!window.confirm(`${action === "refund" ? "Refund" : "Fulfill"} purchase #${purchase.id} (${purchase.item_name})?`)) return;
+    const prompt = action === "refund"
+      ? `Refund ${purchase.total_price} points for purchase #${purchase.id} (${purchase.item_name})? This restores stock when inventory is tracked.${purchase.status === "fulfilled" ? " WARNING: This reward has already been fulfilled. Confirm its delivery has been handled before refunding." : ""}`
+      : `Mark purchase #${purchase.id} (${purchase.item_name}) as fulfilled?`;
+    if (!window.confirm(prompt)) return;
     setBusy(true); setError(""); setNotice("");
     try {
       if (action === "refund") await refundShopPurchase(purchase.id);
@@ -207,11 +211,14 @@ export default function PointsShopPage() {
   const filteredMembers = members.filter(member =>
     `${member.kick_username} ${member.rainbet_username || ""}`.toLowerCase().includes(memberSearch.toLowerCase())
   );
-  const filteredPurchases = purchases.filter(p => purchaseStatus === "all" || p.status === purchaseStatus);
+  const filteredPurchases = purchases.filter(p =>
+    (purchaseStatus === "all" || p.status === purchaseStatus) &&
+    `${p.kick_username} ${p.item_name} ${p.id}`.toLowerCase().includes(purchaseSearch.trim().toLowerCase())
+  );
 
   return (
-    <>
-      <div className="welcome">
+    <div className="kcms-points-studio">
+      <div className="welcome kcms-studio-heading">
         <div className="eyebrow">COMMUNITY REWARDS</div>
         <h2>Points & Shop Management</h2>
         <p>Manage member balances, leaderboard rankings, shop rewards, and purchase fulfillment.</p>
@@ -291,7 +298,7 @@ export default function PointsShopPage() {
       </div>
 
       <div className="content-card"><div className="section-heading"><div><h3>Shop Purchases ({filteredPurchases.length})</h3><p>Review reward orders, fulfill them, or refund points.</p></div></div>
-        <div className="form-grid"><label>Filter purchases<select value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></select></label></div>
+        <div className="form-grid"><label>Filter purchases<select value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></select></label><label>Search purchase<input value={purchaseSearch} onChange={e => setPurchaseSearch(e.target.value)} placeholder="Kick name, reward, or ID" /></label></div>
         {loading ? <p>Loading purchases...</p> : filteredPurchases.length === 0 ? <p>No purchases found.</p> :
           <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>ID</th><th>Kick</th><th>Reward</th><th>Points</th><th>Purchased</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{filteredPurchases.map(p => <tr key={p.id}><td>#{p.id}</td><td>{p.kick_username}</td><td>{p.item_name}</td><td>{p.total_price.toLocaleString()}</td><td>{formatDate(p.purchased_at)}</td>
@@ -300,6 +307,6 @@ export default function PointsShopPage() {
             {p.status !== "refunded" && <button type="button" className="danger-button" disabled={busy} onClick={() => void changePurchase(p, "refund")}>Refund</button>}</div></td>
           </tr>)}</tbody></table></div>}
       </div>
-    </>
+    </div>
   );
 }

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from backend.app.database.dependencies import get_db
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.streamer import Streamer
+from backend.app.api.staff_permissions import enforce_tab_access
 from backend.app.services.dashboard_session_service import (
     validate_dashboard_session,
 )
@@ -65,6 +66,8 @@ def get_current_dashboard_user(
             detail="The streamer service is inactive.",
         )
 
+    # Enforce Owner-configured dashboard tab grants at the API boundary.
+    enforce_tab_access(account, request.url.path)
     return account
 
 

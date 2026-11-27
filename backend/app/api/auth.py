@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import get_settings
 from backend.app.database.dependencies import get_db
 from backend.app.models.dashboard_account import DashboardAccount
+from backend.app.api.staff_permissions import resolved_permissions
 from backend.app.models.streamer import Streamer
 from backend.app.api.auth_dependencies import get_current_dashboard_user
 from backend.app.services.password_service import verify_password
@@ -96,6 +97,7 @@ def dashboard_login(
             "id": account.id,
             "username": account.username,
             "role": account.role,
+            "tab_permissions": resolved_permissions(account),
         },
         "streamer": {
             "id": streamer.id,
@@ -155,6 +157,7 @@ def dashboard_me(
             "id": current_account.id,
             "username": current_account.username,
             "role": current_account.role,
+            "tab_permissions": resolved_permissions(current_account),
         },
         "streamer": {
             "id": streamer.id,

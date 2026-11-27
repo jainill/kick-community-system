@@ -1,0 +1,15 @@
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/dist
+.git
+.env
+.env.*
+!.env.example
+!.env.production.example
+!.env.development.example
+backups
+*.zip
+*.dump
+*.db

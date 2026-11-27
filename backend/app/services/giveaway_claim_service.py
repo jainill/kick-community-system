@@ -16,6 +16,12 @@ from backend.app.models.streamer import Streamer
 from backend.app.services.audit_service import record_audit_log
 
 
+def render_payout_template(template, fields, default):
+    if not template: return default
+    import re
+    return re.sub(r"\{(winner|kick_username|amount|unit|giveaway_id)\}", lambda m: str(fields[m.group(1)]), template)[:1800]
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 
@@ -132,6 +138,10 @@ def save_payout(db: Session, streamer_id: int, draw_id: int, user_id: int,
         text = (f"Giveaway winner: {item['kick_username']} | "
                 f"Prize: {amount_text} {unit} | Giveaway #{item['giveaway_id']} "
                 f"(streamer-confirmed payout)")
+        template = (config.options or {}).get('payout_template', '')
+        fields = {'winner':str(item['kick_username']), 'kick_username':str(item['kick_username']),
+                  'amount':amount_text, 'unit':unit, 'giveaway_id':str(item['giveaway_id'])}
+        text = render_payout_template(template, fields, text)
         db.add(NotificationDelivery(streamer_id=streamer_id,
             notification_id=config.id, event_type='giveaway_payout',
             idempotency_key=f'giveaway-payout:{draw_id}:{user_id}',

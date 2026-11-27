@@ -107,7 +107,7 @@ async def discord_callback(code:str|None=None,state:str|None=None,error:str|None
                          target_type="streamer",target_id=streamer.id,before_data={"discord_guild_id":old},
                          after_data={"discord_guild_id":guild_id},source="dashboard")
         db.commit()
-        return RedirectResponse("http://localhost:5173/?discord_connected=1",status_code=303)
+        return RedirectResponse(f"{get_settings().dashboard_url()}/?discord_connected=1",status_code=303)
     except (aiohttp.ClientError,TimeoutError,RuntimeError,ValueError) as exc:
         raise HTTPException(502,str(exc)) from exc
 

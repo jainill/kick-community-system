@@ -17,6 +17,9 @@ from backend.app.models.notification_delivery import NotificationDelivery
 from backend.app.models.audit_log import AuditLog
 from backend.app.services.slot_queue_service import get_slot_settings, submit_slot_request
 from backend.app.services.audit_service import record_audit_log
+from backend.app.services.builtin_chat_commands import (
+    lock_command_namespace, slot_row_for_write, validate_slot_trigger,
+)
 
 router = APIRouter(prefix="/slot-queue", tags=["Slot Queue"])
 read_access = require_roles("owner", "admin", "moderator")
@@ -39,6 +42,10 @@ class GuildUpdate(BaseModel):
 
 class ManualRequest(BaseModel):
     kick_username: str = Field(min_length=1, max_length=100)
+    slot_name: str = Field(min_length=1, max_length=150)
+
+
+class RenamePendingRequest(BaseModel):
     slot_name: str = Field(min_length=1, max_length=150)
 
 
@@ -83,10 +90,16 @@ def update_settings(payload: SettingsUpdate,
     channel = (payload.discord_channel_id or "").strip()
     if channel and (not channel.isdigit() or not 17 <= len(channel) <= 20):
         raise HTTPException(400, "Discord channel ID must be a 17-20 digit number.")
+    lock_command_namespace(db, account.streamer_id)
     streamer = db.query(Streamer).filter(Streamer.id == account.streamer_id).first()
     if payload.discord_notification_enabled and (not channel or not streamer or not streamer.discord_guild_id):
         raise HTTPException(400, "Configure the Discord server and notification channel first.")
-    settings = get_slot_settings(db, account.streamer_id)
+    settings = slot_row_for_write(db, account.streamer_id)
+    try:
+        validate_slot_trigger(db, account.streamer_id, command, settings.slot_command)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from exc
     notification = db.query(DiscordNotification).filter(
         DiscordNotification.streamer_id == account.streamer_id,
         DiscordNotification.event_type == "slot_request",
@@ -230,6 +243,39 @@ def finish_request(db: Session, account: DashboardAccount, request: SlotRequest,
         source="dashboard")
     db.commit()
     return {"success": True, "request": serialize_request(request)}
+
+
+@router.patch("/requests/{request_id}")
+def rename_pending_request(request_id: int, payload: RenamePendingRequest,
+                           account: DashboardAccount = Depends(write_access),
+                           db: Session = Depends(get_db)):
+    """Correct a pending slot name without changing its queue position."""
+    name = payload.slot_name.strip()
+    if not name:
+        raise HTTPException(400, "Slot name cannot be blank.")
+    try:
+        request = db.query(SlotRequest).filter(
+            SlotRequest.id == request_id,
+            SlotRequest.streamer_id == account.streamer_id,
+        ).with_for_update().first()
+        if request is None:
+            raise HTTPException(404, "Slot request not found.")
+        if request.status != "pending":
+            raise HTTPException(409, "Only pending requests can be edited.")
+        if name == request.slot_name:
+            return {"success": True, "request": serialize_request(request)}
+        previous = request.slot_name
+        request.slot_name = name
+        record_audit_log(db, streamer_id=account.streamer_id,
+            action="slot_request_renamed", actor_role=account.role,
+            target_type="slot_request", target_id=str(request.id),
+            before_data={"slot_name": previous}, after_data={"slot_name": name},
+            source="dashboard")
+        db.commit()
+        return {"success": True, "request": serialize_request(request)}
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/requests/{request_id}/complete")

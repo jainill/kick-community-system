@@ -36,3 +36,26 @@ build/
 # Temporary files
 *.tmp
 *.bak
+.env.staging
+.env.production.local
+ 
+# KCMS development backups
+backups/
+_batch*/
+*.backup*
+*.scope-backup
+*.before-*
+*.batch*-backup
+
+# Distribution and installation archives
+*.zip
+
+# Sensitive files
+*.pem
+*.key
+*.sql
+*.dump
+
+# Local inspection and deployment reports
+KCMS_Deployment_Audit.json
+kcms_giveaway_ui_inspection.txt

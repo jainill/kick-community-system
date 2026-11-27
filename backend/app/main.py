@@ -3,6 +3,24 @@ from backend.app.api.slot_queue import router as slot_queue_router
 from backend.app.api.platform_kick_bot import router as platform_kick_bot_router
 
 from fastapi import FastAPI
+from backend.app.core.config import get_settings
+import asyncio
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app):
+    from backend.app.services.chat_timer_worker import run_timers
+    task = asyncio.create_task(run_timers())
+    app.state.kcms_chat_timer_task = task
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
 from fastapi.middleware.cors import CORSMiddleware
 from backend.app.api.giveaways import router as giveaways_router
 
@@ -17,14 +35,12 @@ app = FastAPI(
     title="Kick Community Management System",
     description="Central backend for Discord, Kick and community management.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=get_settings().cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,34 +81,25 @@ app.include_router(giveaways_router)
 from backend.app.api.dashboard_overview import router as dashboard_overview_router
 app.include_router(dashboard_overview_router)
 
+from backend.app.api.audit_logs import router as audit_logs_router
+app.include_router(audit_logs_router)
+
 from backend.app.api.live_chat import router as live_chat_router
 app.include_router(live_chat_router)
 
 from backend.app.api.chat_commands import router as chat_commands_router
 app.include_router(chat_commands_router)
 
-import asyncio
-from contextlib import asynccontextmanager
-# The timer runs only once per ASGI process. Use one Uvicorn worker for local development.
-@app.on_event("startup")
-async def start_kcms_chat_timers():
-    from backend.app.services.chat_timer_worker import run_timers
-    app.state.kcms_chat_timer_task = asyncio.create_task(run_timers())
-
-@app.on_event("shutdown")
-async def stop_kcms_chat_timers():
-    task = getattr(app.state, "kcms_chat_timer_task", None)
-    if task:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+# Run one ASGI worker until timer leadership is implemented.
 
 from backend.app.api.bonus_hunts import router as bonus_hunts_router
 from backend.app.api.tournaments import router as tournaments_router
+from backend.app.api.hunt_predictions import router as hunt_predictions_router
+app.include_router(hunt_predictions_router)
 app.include_router(bonus_hunts_router)
 app.include_router(tournaments_router)
 
 from backend.app.api.onboarding import router as onboarding_router
 app.include_router(onboarding_router)
+
+

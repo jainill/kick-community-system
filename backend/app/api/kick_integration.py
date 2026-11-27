@@ -1,4 +1,4 @@
-﻿"""Authenticated, tenant-isolated Kick OAuth connection endpoints.
+"""Authenticated, tenant-isolated Kick OAuth connection endpoints.
 
 OAuth callback requires the same signed-in streamer owner and a one-time PKCE
 state associated with that streamer's account. Never expose tokens to the UI.
@@ -169,7 +169,7 @@ async def callback(
     except Exception:
         db.rollback()
         raise
-    return RedirectResponse(url="http://localhost:5173/?kick_connected=1", status_code=303)
+    return RedirectResponse(url=f"{get_settings().dashboard_url()}/?kick_connected=1", status_code=303)
 
 
 @router.post("/disconnect")

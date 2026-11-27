@@ -57,7 +57,7 @@ def purchase_shop_item(db, streamer_id: int, kick_username: str, item_name: str)
 
         if item.per_user_limit is not None:
             user_purchases = (
-                db.query(func.count(ShopPurchase.id))
+                db.query(func.coalesce(func.sum(ShopPurchase.quantity), 0))
                 .filter(
                     ShopPurchase.streamer_id == streamer_id,
                     ShopPurchase.shop_item_id == item.id,
@@ -72,7 +72,7 @@ def purchase_shop_item(db, streamer_id: int, kick_username: str, item_name: str)
 
         if item.global_purchase_limit is not None:
             total_purchases = (
-                db.query(func.count(ShopPurchase.id))
+                db.query(func.coalesce(func.sum(ShopPurchase.quantity), 0))
                 .filter(
                     ShopPurchase.streamer_id == streamer_id,
                     ShopPurchase.shop_item_id == item.id,

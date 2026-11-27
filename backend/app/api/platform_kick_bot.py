@@ -106,7 +106,7 @@ async def callback(code: str | None = Query(default=None), state: str | None = Q
     bot.scopes = " ".join(tokens["scopes"])
     bot.is_connected = True
     db.commit()
-    return RedirectResponse("http://localhost:5173/?kick_bot_connected=1", status_code=303)
+    return RedirectResponse(f"{get_settings().dashboard_url()}/?kick_bot_connected=1", status_code=303)
 
 
 @router.post("/disconnect")

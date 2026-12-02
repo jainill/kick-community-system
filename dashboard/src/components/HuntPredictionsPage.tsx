@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import HuntPredictionsPanel from "./HuntPredictionsPanel";
+import ActiveNotificationMessage, { PREDICTION_DEFAULT } from "./ActiveNotificationMessage";
 
 type Hunt = {id:number;title:string;status:string};
 type Channel = {id:string;name:string};
@@ -14,14 +15,16 @@ return typeof detail==="string"
 export function PredictionChannelSettings(){
   const [channel,setChannel]=useState("");
   const [template,setTemplate]=useState("");
+  const [savedTemplate,setSavedTemplate]=useState<string|null>(null);
   const [channels,setChannels]=useState<Channel[]>([]);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
-  useEffect(()=>{void api.get("/bonus-hunts/prediction-settings").then(r=>{setChannel(r.data.channel_id||"");setTemplate(r.data.message_template||"");}).catch(e=>setNotice(errorOf(e)));
+  useEffect(()=>{void api.get("/bonus-hunts/prediction-settings").then(r=>{setChannel(r.data.channel_id||"");setTemplate(r.data.message_template||"");setSavedTemplate(r.data.message_template||"");}).catch(e=>setNotice(errorOf(e)));
     void api.get("/giveaways/notification-channels").then(r=>setChannels(r.data.channels??[])).catch(()=>setChannels([]));},[]);
-  async function save(){setBusy(true);setNotice("");try{await api.put("/bonus-hunts/prediction-settings",{channel_id:channel,message_template:template});setNotice("Prediction channel saved.");}catch(e){setNotice(errorOf(e));}finally{setBusy(false);}}
+  async function save(){setBusy(true);setNotice("");try{await api.put("/bonus-hunts/prediction-settings",{channel_id:channel,message_template:template});setSavedTemplate(template.trim());setNotice("Prediction channel saved.");}catch(e){setNotice(errorOf(e));}finally{setBusy(false);}}
   return <section className="content-card"><div className="section-heading"><div><h3>Discord Prediction Settings</h3><p>Save the channel, then run /setup_predictions there as a Discord administrator. Publish a planned hunt to open guesses.</p></div></div>
     <div className="kcms-notification-form"><label>Prediction channel {channels.length>0?<select value={channel} onChange={e=>setChannel(e.target.value)}><option value="">Select a channel</option>{channel&&!channels.some(x=>x.id===channel)&&<option value={channel}>Saved channel (unavailable)</option>}{channels.map(x=><option key={x.id} value={x.id}>#{x.name}</option>)}</select>:<input value={channel} onChange={e=>setChannel(e.target.value)} placeholder="Discord channel ID" />}</label>
+    <ActiveNotificationMessage saved={savedTemplate} fallback={PREDICTION_DEFAULT} note="Highest X includes the x suffix; unusually long messages may fall back to the original summary." />
     <label>Winner announcement (empty = default)<textarea rows={4} maxLength={1200} value={template} onChange={e=>setTemplate(e.target.value)}/><small>{"{hunt}, {balance}, {highest_x}, {balance_winners}, {highest_x_winners}"}</small></label>
     <div className="kcms-notification-actions"><button type="button" className="secondary-button kcms-notification-restore" disabled={busy} onClick={()=>{setTemplate("");setNotice("Default selected. Save Prediction Settings to apply.");}}>Restore default</button><button className="action-button" disabled={busy||!/^[0-9]{17,20}$/.test(channel)} onClick={()=>void save()}>Save Prediction Settings</button></div></div>{notice&&<p role="status">{notice}</p>}</section>;
 }

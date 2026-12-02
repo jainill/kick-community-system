@@ -1,6 +1,7 @@
 from dotenv import dotenv_values
 import json
 import logging
+from backend.app.services.performance_timing import webhook_timing, timed_stage
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -148,7 +149,7 @@ async def process_chat_message(db, streamer, payload, message_id):
         allow_dev_points_shop_test = (
             streamer.slug == "development"
             and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_COMMAND_TEST") == "1"
-            and builtin is not None and builtin['key'] in {"points", "rank", "top", "shop", "buy"}
+            and builtin is not None and builtin['key'] in {"signup", "points", "rank", "top", "shop", "buy"}
         )
         # Explicit moderator/broadcaster permission can authorize the broadcaster.
         # With default permissions the original broadcaster filter is unchanged.
@@ -326,82 +327,88 @@ async def process_chat_message(db, streamer, payload, message_id):
 
 @router.post("/webhooks/kick")
 async def receive_kick_webhook(request: Request):
-    raw_body = await request.body()
-    message_id = request.headers.get("Kick-Event-Message-Id")
-    timestamp = request.headers.get("Kick-Event-Message-Timestamp")
-    signature = request.headers.get("Kick-Event-Signature")
-    event_type = request.headers.get("Kick-Event-Type")
+    with webhook_timing():
+        raw_body = await request.body()
+        message_id = request.headers.get("Kick-Event-Message-Id")
+        timestamp = request.headers.get("Kick-Event-Message-Timestamp")
+        signature = request.headers.get("Kick-Event-Signature")
+        event_type = request.headers.get("Kick-Event-Type")
 
-    if not message_id or not message_id.strip() or len(message_id) > 100 or not fresh_timestamp(timestamp):
-        raise HTTPException(status_code=401, detail="Missing or stale Kick webhook timestamp or event ID.")
+        if not message_id or not message_id.strip() or len(message_id) > 100 or not fresh_timestamp(timestamp):
+            raise HTTPException(status_code=401, detail="Missing or stale Kick webhook timestamp or event ID.")
 
-    verified = await verify_kick_webhook(
-        raw_body=raw_body,
-        message_id=message_id,
-        timestamp=timestamp,
-        signature=signature,
-    )
-    if not verified:
-        raise HTTPException(status_code=401, detail="Invalid Kick webhook signature.")
-
-    try:
-        payload = json.loads(raw_body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="Invalid webhook payload.")
-
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="Invalid webhook payload.")
-    if event_type != "chat.message.sent":
-        return {"success": True, "ignored": True}
-
-    broadcaster = payload.get("broadcaster") or {}
-    if not isinstance(broadcaster, dict):
-        raise HTTPException(status_code=400, detail="Invalid broadcaster in webhook payload.")
-    broadcaster_id = broadcaster.get("user_id")
-    if broadcaster_id is None:
-        return {"success": True, "ignored": True}
-
-    db = SessionLocal()
-    try:
-        streamer = (
-            db.query(Streamer)
-            .filter(
-                Streamer.kick_channel_id == str(broadcaster_id),
-                Streamer.is_active.is_(True),
+        with timed_stage("signature"):
+            verified = await verify_kick_webhook(
+                raw_body=raw_body,
+                message_id=message_id,
+                timestamp=timestamp,
+                signature=signature,
             )
-            .first()
-        )
+        if not verified:
+            raise HTTPException(status_code=401, detail="Invalid Kick webhook signature.")
 
-        if streamer is None:
+        try:
+            payload = json.loads(raw_body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise HTTPException(status_code=400, detail="Invalid webhook payload.")
+
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid webhook payload.")
+        if event_type != "chat.message.sent":
             return {"success": True, "ignored": True}
-        streamer_id = streamer.id
 
-        # Claim the signed delivery durably BEFORE any business side effects.
-        # The existing unique constraint prevents concurrent and post-restart repeats.
-        try:
-            if not claim_chat_event(db, streamer_id, message_id):
-                return {"success": True, "duplicate": True}
-        except Exception as exc:
-            db.rollback()
-            logger.exception("Could not claim Kick event for streamer %s", streamer_id)
-            raise HTTPException(status_code=503, detail="Webhook storage temporarily unavailable.") from exc
+        broadcaster = payload.get("broadcaster") or {}
+        if not isinstance(broadcaster, dict):
+            raise HTTPException(status_code=400, detail="Invalid broadcaster in webhook payload.")
+        broadcaster_id = broadcaster.get("user_id")
+        if broadcaster_id is None:
+            return {"success": True, "ignored": True}
 
-        failed = False
+        db = SessionLocal()
         try:
-            record_chat_message(streamer_id, payload, message_id)
-            await process_chat_message(db, streamer, payload, message_id)
-        except Exception:
-            db.rollback()
-            failed = True
-            logger.exception("Kick chat processing failed for streamer %s", streamer_id)
-        try:
-            finish_chat_event(db, streamer_id, message_id, failed=failed)
-        except Exception:
-            db.rollback()
-            failed = True
-            logger.exception("Could not update Kick delivery status for streamer %s", streamer_id)
-        # At-most-once: a partial purchase/slot/etc. may already have committed.
-        # A retry cannot safely repeat the business operation or chat reply.
-        return {"success": True, "accepted": True, "processing_failed": failed}
-    finally:
-        db.close()
+            with timed_stage("streamer_lookup"):
+                streamer = (
+                    db.query(Streamer)
+                    .filter(
+                        Streamer.kick_channel_id == str(broadcaster_id),
+                        Streamer.is_active.is_(True),
+                    )
+                    .first()
+                )
+
+            if streamer is None:
+                return {"success": True, "ignored": True}
+            streamer_id = streamer.id
+
+            # Claim the signed delivery durably BEFORE any business side effects.
+            # The existing unique constraint prevents concurrent and post-restart repeats.
+            try:
+                with timed_stage("claim"):
+                    if not claim_chat_event(db, streamer_id, message_id):
+                        return {"success": True, "duplicate": True}
+            except Exception as exc:
+                db.rollback()
+                logger.exception("Could not claim Kick event for streamer %s", streamer_id)
+                raise HTTPException(status_code=503, detail="Webhook storage temporarily unavailable.") from exc
+
+            failed = False
+            try:
+                with timed_stage("dispatch"):
+                    record_chat_message(streamer_id, payload, message_id)
+                    await process_chat_message(db, streamer, payload, message_id)
+            except Exception:
+                db.rollback()
+                failed = True
+                logger.exception("Kick chat processing failed for streamer %s", streamer_id)
+            try:
+                with timed_stage("finish"):
+                    finish_chat_event(db, streamer_id, message_id, failed=failed)
+            except Exception:
+                db.rollback()
+                failed = True
+                logger.exception("Could not update Kick delivery status for streamer %s", streamer_id)
+            # At-most-once: a partial purchase/slot/etc. may already have committed.
+            # A retry cannot safely repeat the business operation or chat reply.
+            return {"success": True, "accepted": True, "processing_failed": failed}
+        finally:
+            db.close()

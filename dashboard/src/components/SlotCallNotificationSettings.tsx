@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
+import ActiveNotificationMessage from "./ActiveNotificationMessage";
 
 type Channel = { id: string; name: string };
 type Settings = {
@@ -83,6 +84,7 @@ export default function SlotCallNotificationSettings() {
           <option value="disabled">Disabled</option><option value="enabled">Enabled</option>
         </select>
       </label>
+      <ActiveNotificationMessage saved={settings.discord_message_template} note="Edit this template in Slot Queue settings. Existing slot-call message rules are unchanged." />
       {channelError && <p className="error-message">{channelError}</p>}
       <div><button type="button" className="action-button" disabled={busy || !settings || (settings.discord_notification_enabled && !settings.discord_channel_id)} onClick={() => void save()}>{busy ? "Saving..." : "Save Slot Notification Channel"}</button></div>
     </div>}

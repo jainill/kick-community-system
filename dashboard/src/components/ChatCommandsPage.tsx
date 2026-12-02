@@ -39,6 +39,7 @@ export default function ChatCommandsPage() {
   async function remove(id:number){if(!window.confirm("Delete this command?"))return;setBusy(true);
     try{await deleteCustomChatCommand(id);await refresh();if(editing===id)reset();}
     catch(e:any){setError(errorText(e,"Failed to delete command."));}finally{setBusy(false);}}
+  const savedCommand = items.find(c => c.id === editing);
   const active = items.filter(item => item.enabled).length;
   const timed = items.filter(item => item.enabled && (item.timer_seconds ?? item.timer_minutes*60) > 0).length;
   const visible = items.filter(c => (tab !== "timers" || (c.timer_seconds ?? c.timer_minutes*60)>0)
@@ -68,6 +69,16 @@ export default function ChatCommandsPage() {
           <label>Timer interval (0 = disabled)<input type="number" min="0" step="1" value={timerValue} onChange={e=>setTimerValue(e.target.value)}/></label><label>Interval unit<select value={timerUnit} onChange={e=>setTimerUnit(e.target.value)}><option value="seconds">Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
           <label>Description<input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="What does this command do?"/></label>
         </div>
+        {savedCommand && <div className="kcms-command-preview" aria-label="Currently active message">
+          <strong>Currently active message</strong>
+          <p>{savedCommand.enabled ? "Enabled (saved)" : "Disabled (saved): no reply or timer delivery"}</p>
+          <small>Saved chat reply template</small>
+          <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{savedCommand.response || "No message configured."}</p>
+          <small>Saved scheduled announcement</small>
+          <p>{(savedCommand.timer_seconds ?? savedCommand.timer_minutes*60) > 0 ? `Every ${savedCommand.timer_seconds ?? savedCommand.timer_minutes*60} seconds when enabled` : "Timer off"}</p>
+          {(savedCommand.timer_seconds ?? savedCommand.timer_minutes*60) > 0 && <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{savedCommand.response.replace(/\{(?:username|points|args|command)\}/g, "").trim() || "No announcement text to send."}</p>}
+          <small>Scheduled announcements remove viewer-specific variables. Unsaved edits do not change saved messages.</small>
+        </div>}
         <label className="kcms-command-reply">Reply message<textarea rows={4} value={form.response} onChange={e=>setForm({...form,response:e.target.value})} placeholder="Hello {username}!"/></label>
         <p className="kcms-command-hint">Variables: <code>{'{username}'}</code> <code>{'{points}'}</code> <code>{'{command}'}</code> <code>{'{args}'}</code>. Scheduled messages must be fixed text.</p>
         <label className="kcms-command-toggle"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Command enabled</label>

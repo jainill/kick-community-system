@@ -1,4 +1,6 @@
-﻿import base64
+import base64
+import asyncio
+import logging
 import json
 import time
 from typing import Any
@@ -14,9 +16,24 @@ PUBLIC_KEY_CACHE_SECONDS = 3600
 
 _cached_public_key = None
 _cached_public_key_at = 0
+_fetch_lock = None
+_fetch_loop = None
 
 
 async def _fetch_public_key():
+    # Coalesce concurrent cold-cache requests in the same ASGI event loop.
+    global _fetch_lock, _fetch_loop
+    if _cached_public_key is not None and time.time() - _cached_public_key_at < PUBLIC_KEY_CACHE_SECONDS:
+        return _cached_public_key
+    loop = asyncio.get_running_loop()
+    if _fetch_loop is not loop:
+        _fetch_loop = loop
+        _fetch_lock = asyncio.Lock()
+    async with _fetch_lock:
+        return await _fetch_public_key_locked()
+
+
+async def _fetch_public_key_locked():
     global _cached_public_key, _cached_public_key_at
 
     if (
@@ -69,6 +86,17 @@ async def _fetch_public_key():
     _cached_public_key_at = time.time()
 
     return public_key
+
+
+async def preload_kick_public_key():
+    """Bound startup delay; verification still fetches and validates on demand."""
+    try:
+        await asyncio.wait_for(_fetch_public_key(), timeout=3.0)
+        logging.getLogger(__name__).info("Kick public key cache warmed")
+        return True
+    except Exception as exc:
+        logging.getLogger(__name__).info("Kick public key warmup unavailable (%s); will fetch on demand", type(exc).__name__)
+        return False
 
 
 async def verify_kick_webhook(

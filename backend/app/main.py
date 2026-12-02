@@ -2,7 +2,11 @@ from backend.app.api.kick_integration import router as kick_integration_router
 from backend.app.api.slot_queue import router as slot_queue_router
 from backend.app.api.platform_kick_bot import router as platform_kick_bot_router
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from backend.app.core.production_safety import (
+    validate_production_settings, production_request_allowed, readiness_status,
+)
+from fastapi.responses import JSONResponse
 from backend.app.core.config import get_settings
 import asyncio
 from contextlib import asynccontextmanager
@@ -10,16 +14,24 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(app):
     from backend.app.services.chat_timer_worker import run_timers
-    task = asyncio.create_task(run_timers())
-    app.state.kcms_chat_timer_task = task
-    try:
-        yield
-    finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    from backend.app.services.kick_chat_transport import kick_chat_pool
+    from backend.app.services.kick_webhook_service import preload_kick_public_key
+    validate_production_settings(get_settings())
+    async with kick_chat_pool():
+        await preload_kick_public_key()
+        from backend.app.services.timer_process_guard import timer_process_guard, guarded_timer_loop
+        from backend.app.database.connection import engine
+        with timer_process_guard(engine, get_settings().APP_ENV == "production") as guard:
+            task = asyncio.create_task(guarded_timer_loop(run_timers, guard))
+            app.state.kcms_chat_timer_task = task
+            try:
+                yield
+            finally:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
 from fastapi.middleware.cors import CORSMiddleware
 from backend.app.api.giveaways import router as giveaways_router
@@ -37,6 +49,16 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def production_browser_guard(request: Request, call_next):
+    settings = get_settings()
+    if settings.APP_ENV == "production" and not production_request_allowed(
+        request.method, request.url.path, request.headers.get("origin"), settings.cors_origins()
+    ):
+        return JSONResponse({"detail": "Request not allowed."}, status_code=403)
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -71,6 +93,14 @@ async def health_check():
         "status": "healthy",
         "backend": "online",
     }
+
+@app.get("/ready", include_in_schema=False)
+def readiness_check(request: Request):
+    from backend.app.database.connection import engine
+    status = readiness_status(engine, getattr(request.app.state, "kcms_chat_timer_task", None))
+    return JSONResponse(status, status_code=200 if status["status"] == "ready" else 503,
+                        headers={"Cache-Control": "no-store"})
+
 
 from backend.app.api.kick_webhooks import router as kick_webhooks_router
 app.include_router(kick_webhooks_router)

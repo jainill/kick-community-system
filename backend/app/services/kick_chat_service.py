@@ -1,5 +1,7 @@
 from backend.app.services.platform_kick_bot_service import get_platform_bot_token
 import aiohttp
+from backend.app.services.kick_chat_transport import kick_chat_session
+from backend.app.services.performance_timing import timed_stage
 
 
 KICK_CHAT_URL = "https://api.kick.com/public/v1/chat"
@@ -41,9 +43,7 @@ async def send_kick_chat_message(
         "Accept": "application/json",
     }
 
-    timeout = aiohttp.ClientTimeout(total=15)
-
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with kick_chat_session() as session:
         try:
             async with session.post(
                 KICK_CHAT_URL,
@@ -78,7 +78,8 @@ async def send_kcms_chat_reply(db, broadcaster_user_id: int, message: str) -> di
     if len(message) > 500 or len(message.encode("utf-8")) > 2048:
         raise ValueError("Kick chat message exceeds the API length limit.")
 
-    token, bot_user_id = await get_platform_bot_token(db)
+    with timed_stage("bot_token"):
+        token, bot_user_id = await get_platform_bot_token(db)
     if str(bot_user_id) == str(broadcaster_user_id):
         raise ValueError("Bot account and streamer account must be different.")
 
@@ -88,20 +89,20 @@ async def send_kcms_chat_reply(db, broadcaster_user_id: int, message: str) -> di
         "broadcaster_user_id": int(broadcaster_user_id),
         "content": message,
     }
-    timeout = aiohttp.ClientTimeout(total=15)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        try:
-            async with session.post(
-                KICK_CHAT_URL,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                },
-            ) as response:
-                if response.status not in (200, 201):
-                    raise RuntimeError(f"KCMSChatBot message rejected by Kick (HTTP {response.status}).")
-                return await response.json(content_type=None)
-        except aiohttp.ClientError as exc:
-            raise RuntimeError("Unable to reach Kick chat API for KCMSChatBot.") from exc
+    with timed_stage("kick_api"):
+        async with kick_chat_session() as session:
+            try:
+                async with session.post(
+                    KICK_CHAT_URL,
+                    json=payload,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                        "Content-Type": "application/json",
+                    },
+                ) as response:
+                    if response.status not in (200, 201):
+                        raise RuntimeError(f"KCMSChatBot message rejected by Kick (HTTP {response.status}).")
+                    return await response.json(content_type=None)
+            except aiohttp.ClientError as exc:
+                raise RuntimeError("Unable to reach Kick chat API for KCMSChatBot.") from exc

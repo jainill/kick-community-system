@@ -45,11 +45,13 @@ def _is_moderator(sender):
 
 def render_response(db, streamer_id, cmd, username, args):
     # Deliberately not eval, str.format or any executable templating.
-    profile = db.query(User).filter(User.streamer_id == streamer_id, User.kick_username.ilike(username), User.status == 'approved').first()
     points = 0
-    if profile:
-        account = db.query(PointsAccount).filter(PointsAccount.streamer_id == streamer_id, PointsAccount.user_id == profile.id).first()
-        if account: points = account.balance
+    # Fixed replies and non-points variables do not need member/account reads.
+    if '{points}' in (cmd.response or ''):
+        profile = db.query(User).filter(User.streamer_id == streamer_id, User.kick_username.ilike(username), User.status == 'approved').first()
+        if profile:
+            account = db.query(PointsAccount).filter(PointsAccount.streamer_id == streamer_id, PointsAccount.user_id == profile.id).first()
+            if account: points = account.balance
     fields = {'username':username, 'points':str(points), 'command':cmd.name, 'args':args[:160]}
     return re.sub(r'\{(username|points|command|args)\}',lambda m:fields[m.group(1)],cmd.response or '')[:500]
 

@@ -1,0 +1,45 @@
+# TEMPLATE ONLY. External PostgreSQL and HTTPS reverse proxy required.
+# Copy to a reviewed deployment configuration before using. Never use development credentials.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+    command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    env_file: .env.production
+    environment:
+      APP_ENV: production
+      KICK_CM_ENV_FILE: /dev/null
+    restart: unless-stopped
+    expose: ["8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=4).close()"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+  bot:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+    command: ["python", "-m", "discord_bot.bot"]
+    env_file: .env.production
+    environment:
+      APP_ENV: production
+      KICK_CM_ENV_FILE: /dev/null
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    profiles: ["bot"]
+  dashboard:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.dashboard
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports: ["127.0.0.1:8088:80"]
+    depends_on:
+      api:
+        condition: service_healthy

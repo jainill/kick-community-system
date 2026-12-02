@@ -90,6 +90,13 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
             <label>Who can use it?<select value={form.permission} onChange={e=>setForm({...form,permission:e.target.value as BuiltinConfig["permission"]})}><option value="viewer">Everyone (existing eligibility rules)</option><option value="registered">Approved registered members</option><option value="moderator">Moderator or streamer</option><option value="broadcaster">Streamer only</option></select></label>
             <label>Chat cooldown (seconds)<input type="number" min="0" max="3600" step="1" value={form.cooldown_seconds} onChange={e=>setForm({...form,cooldown_seconds:Number(e.target.value)})}/></label>
           </div>
+          <div className="kcms-command-preview" aria-label="Currently active response">
+            <strong>Currently active response</strong>
+            <p>{selected.enabled ? "Enabled (saved)" : "Disabled (saved): no command reply"}</p>
+            <small>{selected.response.trim() ? "Saved custom template" : "Original default (depends on command outcome)"}</small>
+            {selected.response.trim() ? <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{selected.response}</p> : <p>Example: {sampleReplies[selected.key] || previewFields.response}</p>}
+            <small>Variables and command outcomes are resolved when invoked. Unsaved edits appear only in the editor and example preview.</small>
+          </div>
           <label className="kcms-command-reply">Custom reply (blank = original default)<textarea rows={5} maxLength={500} value={form.response} onChange={e=>setForm({...form,response:e.target.value})} placeholder={sampleReplies[selected.key]||"Original command reply"}/></label>
           <div className="kcms-command-hint">Available variables<div className="kcms-command-variables">{selected.variables.map(variable=><button key={variable} type="button" className="secondary-button" onClick={()=>setForm({...form,response:(form.response+(form.response?" ":"")+"{"+variable+"}").slice(0,500)})}>{"{"+variable+"}"}</button>)}</div></div>
           <p className="kcms-command-hint">{selected.key==="rank"?"Include {rank} and {points}, or {response}.":["points","top","shop"].includes(selected.key)?`Include {${selected.key==="top"?"leaderboard":selected.key==="shop"?"items":"points"}} or {response}.`:"Include {response} to preserve the original outcome, including errors."} Invalid or unavailable values never replace the original outcome.</p>

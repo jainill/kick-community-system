@@ -13,3 +13,9 @@ backups
 *.zip
 *.dump
 *.db
+
+# Batch 31.1 local audit and deployment safety
+**/.audit-venv
+**/.audit-venv/**
+_batch*
+**/_batch*

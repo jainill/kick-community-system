@@ -59,3 +59,9 @@ _batch*/
 # Local inspection and deployment reports
 KCMS_Deployment_Audit.json
 kcms_giveaway_ui_inspection.txt
+
+# Batch 31.1 local audit and deployment safety
+.audit-venv/
+/.env.production
+/backups/
+/_batch*/

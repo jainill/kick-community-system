@@ -1,5 +1,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import ActiveNotificationMessage, { GIVEAWAY_DEFAULT } from "./components/ActiveNotificationMessage";
 import { LayoutDashboard, UsersRound, Gift, Coins, ListOrdered, Dices, Trophy, Bot, Settings2, ScrollText, RadioTower, ShieldCheck } from "lucide-react";
 import {
   api,
@@ -127,6 +128,7 @@ function App() {
   const [revealedWinners, setRevealedWinners] = useState("");
   const [giveawayDiscordChannel, setGiveawayDiscordChannel] = useState("");
   const [giveawayMessageTemplate,setGiveawayMessageTemplate] = useState("");
+  const [savedGiveawayTemplate,setSavedGiveawayTemplate] = useState<string|null>(null);
   const [giveawayDiscordGuild, setGiveawayDiscordGuild] = useState<string|null>(null);
   const [giveawayDiscordChannels, setGiveawayDiscordChannels] = useState<{id:string;name:string}[]>([]);
   const [discordChannelLookupError, setDiscordChannelLookupError] = useState("");
@@ -613,9 +615,11 @@ function App() {
 
   useEffect(() => {
     if (session?.mode !== "streamer" || page !== "settings") return;
+    setSavedGiveawayTemplate(null);
     void getGiveawayNotificationSettings().then((v) => {
       setGiveawayDiscordChannel(v.channel_id || "");
       setGiveawayMessageTemplate(v.message_template || "");
+      setSavedGiveawayTemplate(v.message_template || "");
       setGiveawayDiscordGuild(v.guild_id || null);
     }).catch((err:any) => setDashboardError(err.response?.data?.detail || "Could not load Discord notification settings."));
     void getGiveawayDiscordChannels().then((data) => {
@@ -686,6 +690,7 @@ function App() {
     }
     try {
       await setGiveawayNotificationSettings(giveawayDiscordChannel.trim(), giveawayMessageTemplate);
+      setSavedGiveawayTemplate(giveawayMessageTemplate.trim());
       setDashboardError("");
       alert("Giveaway notification channel saved.");
     } catch (err:any) {
@@ -1873,6 +1878,7 @@ function App() {
                       <option value={giveawayDiscordChannel}>Saved channel (unavailable)</option>}
                     {giveawayDiscordChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
                   </select></label>
+                  <ActiveNotificationMessage saved={savedGiveawayTemplate} fallback={GIVEAWAY_DEFAULT} />
                   <label>Custom payout announcement (empty = original default)<textarea rows={4} maxLength={1200} value={giveawayMessageTemplate} onChange={e=>setGiveawayMessageTemplate(e.target.value)}/><small>Variables: {"{winner}, {kick_username}, {amount}, {unit}, {giveaway_id}"}</small></label>
                   <div className="kcms-notification-actions">
                     <button type="button" className="secondary-button kcms-notification-restore" onClick={()=>setGiveawayMessageTemplate("")}>Restore default</button>

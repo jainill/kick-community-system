@@ -347,3 +347,18 @@ def get_streamer_audit_logs(
             for log in logs
         ],
     }
+
+
+@router.post("/{streamer_id}/community/export")
+def export_registered_community(streamer_id: int, platform_account: PlatformAccount = Depends(get_current_platform_account), db: Session = Depends(get_db)):
+    from fastapi.responses import Response
+    from backend.app.services.platform_community_export import export_registered_members
+    if db.query(Streamer).filter(Streamer.id == streamer_id).first() is None:
+        raise HTTPException(404, "Streamer not found")
+    try:
+        content = export_registered_members(db, streamer_id, platform_account)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(413, str(exc)) from exc
+    return Response(content=content, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="kcms-community.csv"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})

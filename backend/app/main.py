@@ -131,5 +131,7 @@ app.include_router(tournaments_router)
 
 from backend.app.api.onboarding import router as onboarding_router
 app.include_router(onboarding_router)
+from backend.app.api.config_transfer import router as config_transfer_router
+app.include_router(config_transfer_router)
 
 

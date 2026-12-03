@@ -6,7 +6,9 @@ from backend.app.services.performance_timing import webhook_timing, timed_stage
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.app.database.connection import SessionLocal
+from backend.app.core.config import get_settings
 from backend.app.services.live_chat_store import record_chat_message
+from backend.app.services.economy_rewards import award_chat, load_rules
 from backend.app.models.streamer import Streamer
 from backend.app.services.kick_webhook_service import verify_kick_webhook
 from backend.app.services.kick_token_service import get_valid_kick_credentials
@@ -56,6 +58,13 @@ def find_shop_command_item(db, streamer_id: int, trigger: str):
     return None
 
 
+def reward_sender_allowed(sender_id, broadcaster_id, streamer_slug, app_env):
+    """Permit broadcaster reward testing only in the development workspace."""
+    return str(sender_id) != str(broadcaster_id) or (
+        app_env == "development" and streamer_slug == "development"
+    )
+
+
 async def process_chat_message(db, streamer, payload, message_id):
     sender = payload.get("sender") or {}
     content = payload.get("content")
@@ -79,6 +88,26 @@ async def process_chat_message(db, streamer, payload, message_id):
     ).first()
     if platform_bot and str(sender.get("user_id")) == str(platform_bot.kick_user_id):
         return
+
+    # Reward only ordinary viewer messages; never interfere with existing command processing.
+    if not message.startswith("!") and reward_sender_allowed(
+        sender.get("user_id"), credentials["kick_user_id"], streamer.slug, get_settings().APP_ENV
+    ):
+        try:
+            with timed_stage("economy_rewards"):
+                rules = load_rules(db, streamer.id)
+                if (rules.chat_enabled and rules.chat_points) or (rules.daily_enabled and rules.daily_points):
+                    # Same checkout, no savepoint for disabled tenants. This is before
+                    # any command/giveaway side effects; a failed grant cannot block them.
+                    savepoint = db.begin_nested()
+                    if award_chat(db, streamer.id, sender, message, message_id, rules=rules):
+                        savepoint.commit()
+                        db.commit()
+                    else:
+                        savepoint.rollback()
+        except Exception:
+            db.rollback()
+            logger.warning("Chat reward processing failed for streamer %s", streamer.id)
 
     command_word = message.split(maxsplit=1)[0].casefold()
     shop_command_item = find_shop_command_item(db, streamer.id, command_word)

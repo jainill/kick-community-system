@@ -792,3 +792,20 @@ form input:focus { border-color: #a855f7; }
 .kcms-command-studio .kcms-command-preview strong,.kcms-command-studio .kcms-command-notice { color:#6be2d0; }
 .kcms-command-studio .kcms-command-form-actions { border-top:1px solid #2b414d; margin-top:16px; padding-top:15px; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 @media(max-width:520px){ .kcms-command-studio .kcms-command-filters { grid-template-columns:1fr; } }
+
+/* Batch 32B.1: keep long data lists in their own scrolling regions. */
+.table-wrapper, .kcms-command-list, .b12-history-list, .b12-queue, .b12-pair-grid,
+.b12-switcher, .b12-rounds, .kcms-bounded-list {
+  max-height: min(420px, 65vh);
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.kcms-clean-layout .table-wrapper { overflow: auto; }
+.table-wrapper .streamer-table thead th { position: sticky; top: 0; z-index: 1; background: #192a36; }
+.kcms-bounded-list { display: block; }
+.b12-pair-grid { align-content: start; }
+@media (max-width: 700px) {
+  .table-wrapper, .kcms-command-list, .b12-history-list, .b12-queue, .b12-pair-grid,
+  .b12-switcher, .b12-rounds, .kcms-bounded-list { max-height: min(340px, 60vh); }
+}

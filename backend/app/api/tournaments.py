@@ -18,6 +18,7 @@ from backend.app.models.dashboard_account import DashboardAccount
 
 router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
 reader = require_roles("owner", "admin", "moderator")
+from backend.app.services.tournament_league import league_round, standings, MAX_LEAGUE_PLAYERS
 MAX = 100000000000
 
 def amount(value):
@@ -30,6 +31,7 @@ def num(value):
     return float(amount(value))
 
 class NewTournament(BaseModel):
+    format: Literal["knockout", "league"] = "knockout"
     title: str = Field(min_length=1, max_length=150)
     max_participants: int = Field(default=16, ge=2, le=128)
     currency: str = Field(default="", max_length=12)
@@ -62,8 +64,9 @@ class ArchiveTournament(BaseModel):
 class TournamentStatus(BaseModel):
     action: Literal["close", "reopen"]
 
-def lookup(db, streamer_id, tournament_id):
-    t = db.query(Tournament).filter_by(id=tournament_id, streamer_id=streamer_id).first()
+def lookup(db, streamer_id, tournament_id, lock=False):
+    q = db.query(Tournament).filter_by(id=tournament_id, streamer_id=streamer_id)
+    t = (q.with_for_update() if lock else q).first()
     if t is None: raise HTTPException(404, "Tournament not found")
     return t
 
@@ -92,6 +95,9 @@ def render(db, t, public=False):
               "currency": settings.get("currency", ""), "description": t.description or "",
               "is_public": t.is_public, "archived": bool(settings.get("archived", False)), "history_hidden": bool(settings.get("history_hidden", False)),
               "started_at": t.starts_at, "completed_at": t.completed_at}
+    result["format"] = settings.get("format", "knockout")
+    if result["format"] == "league":
+        result["standings"] = standings([p["id"] for p in result["participants"]], result["rounds"])
     if not public: result["overlay_token"] = settings.get("overlay_token")
     return result
 
@@ -102,8 +108,9 @@ def list_all(account: DashboardAccount = Depends(reader), db: Session = Depends(
 @router.post("")
 def create(data: NewTournament, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
     if not data.title.strip(): raise HTTPException(422, "Tournament title cannot be blank")
+    if data.format == "league" and data.max_participants > MAX_LEAGUE_PLAYERS: raise HTTPException(422, "League supports at most 16 players")
     t = Tournament(streamer_id=account.streamer_id, title=data.title.strip(), max_participants=data.max_participants,
-                   status="draft", tournament_settings={"rounds": [], "order": [], "currency": data.currency.strip(),
+                   status="draft", tournament_settings={"rounds": [], "order": [], "format": data.format, "currency": data.currency.strip(),
                                                        "overlay_token": secrets.token_urlsafe(24)})
     db.add(t); db.commit(); db.refresh(t); return render(db, t)
 
@@ -120,7 +127,7 @@ def get(id: int, account: DashboardAccount = Depends(reader), db: Session = Depe
 
 @router.patch("/{id}/options")
 def change_options(id: int, data: TournamentOptions, account: DashboardAccount = Depends(require_owner_or_admin), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status in ("completed", "closed"): raise HTTPException(409, "Reopen tournament to edit")
     if not data.title.strip(): raise HTTPException(422, "Tournament title cannot be blank")
     settings = deepcopy(t.tournament_settings or {})
@@ -130,14 +137,14 @@ def change_options(id: int, data: TournamentOptions, account: DashboardAccount =
 
 @router.patch("/{id}/archive")
 def archive(id: int, data: ArchiveTournament, account: DashboardAccount = Depends(require_owner_or_admin), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status not in ("completed", "closed"): raise HTTPException(409, "Close tournament before archiving")
     settings = deepcopy(t.tournament_settings or {}); settings["archived"] = data.archived
     t.tournament_settings = settings; db.commit(); return render(db, t)
 
 @router.post("/{id}/participants")
 def add_player(id: int, data: NewParticipant, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "draft": raise HTTPException(409, "Registration is closed")
     players = players_of(db, t)
     if len(players) >= t.max_participants: raise HTTPException(409, "Tournament is full")
@@ -152,7 +159,7 @@ def add_player(id: int, data: NewParticipant, account: DashboardAccount = Depend
 
 @router.patch("/{id}/participants/{player_id}")
 def edit_player(id: int, player_id: int, data: UpdateParticipant, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status not in ("draft", "active"): raise HTTPException(409, "Reopen tournament to edit participants")
     p = next((p for p in players_of(db, t) if p.id == player_id), None)
     if p is None: raise HTTPException(404, "Participant not found")
@@ -170,7 +177,7 @@ def edit_player(id: int, player_id: int, data: UpdateParticipant, account: Dashb
 
 @router.delete("/{id}/participants/{player_id}")
 def remove_player(id: int, player_id: int, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "draft": raise HTTPException(409, "Can remove participants only before starting")
     p = next((p for p in players_of(db, t) if p.id == player_id), None)
     if p is None: raise HTTPException(404, "Participant not found")
@@ -181,7 +188,7 @@ def remove_player(id: int, player_id: int, account: DashboardAccount = Depends(r
 
 @router.patch("/{id}/status")
 def change_status(id: int, data: TournamentStatus, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     settings = deepcopy(t.tournament_settings or {})
     if data.action == "close":
         if t.status == "closed": raise HTTPException(409, "Already closed")
@@ -212,7 +219,7 @@ class HistoryVisibility(BaseModel):
 
 @router.patch("/{id}/history")
 def history_visibility(id: int, data: HistoryVisibility, account: DashboardAccount = Depends(require_owner_or_admin), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status not in ("closed", "completed"): raise HTTPException(409, "Finish or close tournament before removing it from history")
     settings = deepcopy(t.tournament_settings or {})
     settings["history_hidden"] = data.hidden
@@ -235,7 +242,7 @@ def clear_finished_history(account: DashboardAccount = Depends(require_owner_or_
 
 @router.post("/{id}/shuffle")
 def shuffle(id: int, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "draft": raise HTTPException(409, "Shuffle only before starting")
     ids = [p.id for p in ordered_players(db, t)]
     secrets.SystemRandom().shuffle(ids)
@@ -244,7 +251,7 @@ def shuffle(id: int, account: DashboardAccount = Depends(require_operational_rol
 
 @router.post("/{id}/participants/{player_id}/move")
 def move_player(id: int, player_id: int, data: MoveParticipant, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "draft": raise HTTPException(409, "Positions locked after starting")
     if data.direction not in ("up", "down"): raise HTTPException(422, "Invalid direction")
     ids = [p.id for p in ordered_players(db, t)]
@@ -265,14 +272,17 @@ def make_round(ids, number):
 
 @router.post("/{id}/start")
 def start(id: int, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "draft": raise HTTPException(409, "Already started")
     players = ordered_players(db, t)
     if len(players) < 2: raise HTTPException(400, "At least two participants required")
     if any(not p.result_data or not p.result_data.get("slot") or amount(p.result_data.get("bet")) <= 0 for p in players):
         raise HTTPException(409, "Every participant needs a slot and positive bet before starting")
     settings = deepcopy(t.tournament_settings or {})
-    settings["rounds"] = [make_round([p.id for p in players], 1)]
+    if settings.get("format") == "league":
+        try: settings["rounds"] = [league_round([p.id for p in players])]
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+    else: settings["rounds"] = [make_round([p.id for p in players], 1)]
     t.tournament_settings = settings; t.status = "active"; t.starts_at = datetime.now(timezone.utc)
     db.commit(); return render(db, t)
 
@@ -291,7 +301,7 @@ def award(db, t, match, payout_a, payout_b):
 
 @router.post("/{id}/matches/{match_id}/result")
 def result(id: int, match_id: str, data: BattleResult, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status != "active": raise HTTPException(409, "Tournament is not active")
     settings = deepcopy(t.tournament_settings or {}); rounds = settings.get("rounds", [])
     if not rounds: raise HTTPException(409, "No active round")
@@ -302,7 +312,14 @@ def result(id: int, match_id: str, data: BattleResult, account: DashboardAccount
     award(db, t, match, data.payout_a, data.payout_b)
     if all(m["winner"] is not None for m in rounds[-1]["matches"]):
         winners = [m["winner"] for m in rounds[-1]["matches"]]
-        if len(winners) == 1:
+        if settings.get("format") == "league":
+            rows = standings([p.id for p in players_of(db, t)], rounds)
+            leaders = [r for r in rows if r["rank"] == 1]
+            settings["champion_id"] = leaders[0]["id"] if len(leaders) == 1 else None
+            by_id = {r["id"]: r for r in rows}
+            for p in players_of(db, t): p.placement = by_id[p.id]["rank"]
+            t.status = "completed"; t.completed_at = datetime.now(timezone.utc)
+        elif len(winners) == 1:
             t.status = "completed"; t.completed_at = datetime.now(timezone.utc); settings["champion_id"] = winners[0]
             champion = next((p for p in players_of(db, t) if p.id == winners[0]), None)
             if champion: champion.placement = 1
@@ -312,7 +329,7 @@ def result(id: int, match_id: str, data: BattleResult, account: DashboardAccount
 
 @router.post("/{id}/matches/{match_id}/undo")
 def undo_result(id: int, match_id: str, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):
-    t = lookup(db, account.streamer_id, id)
+    t = lookup(db, account.streamer_id, id, lock=True)
     if t.status not in ("active", "completed"): raise HTTPException(409, "Reopen tournament before correcting results")
     settings = deepcopy(t.tournament_settings or {}); rounds = settings.get("rounds", [])
     if not rounds: raise HTTPException(409, "No rounds found")

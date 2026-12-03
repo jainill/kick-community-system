@@ -56,6 +56,7 @@ import LiveKickChat from "./components/LiveKickChat";
 import ChatCommandsPage from "./components/ChatCommandsPage";
 import AuditLogsPage from "./components/AuditLogsPage";
 import StreamerOnboarding from "./components/StreamerOnboarding";
+import ConfigurationTransfer from "./components/ConfigurationTransfer";
 import HuntsTournamentsPage, { StreamOverlay } from "./components/HuntsTournamentsPage";
 import TeamManagementPage from "./components/TeamManagementPage";
 import HuntPredictionsPage, { PredictionChannelSettings } from "./components/HuntPredictionsPage";
@@ -95,6 +96,9 @@ function App() {
   const [error, setError] = useState("");
 
   const [page, setPage] = useState<Page>("overview");
+  const [settingsSection,setSettingsSection]=useState("profile");
+  const [classicSettings,setClassicSettings]=useState(()=>{try{return localStorage.getItem("kcms-settings-layout")==="classic";}catch{return false;}});
+  function toggleSettingsLayout(){const next=!classicSettings;setClassicSettings(next);try{localStorage.setItem("kcms-settings-layout",next?"classic":"sections");}catch{/* UI preference only */}}
   const [streamers, setStreamers] = useState<Streamer[]>([]);
   const [loadingStreamers, setLoadingStreamers] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
@@ -1228,8 +1232,17 @@ function App() {
                         </div>
                       </div>
 
+                      <button className="secondary-button" disabled={detailLoading} onClick={async()=>{
+                        try {
+                          const id=selectedStreamer.streamer.id;
+                          const response=await api.post(`/platform/streamers/${id}/community/export`,{}, {responseType:"blob"});
+                          const url=URL.createObjectURL(response.data);
+                          const link=document.createElement("a"); link.href=url; link.download=`kcms-community-${id}.csv`; link.click();
+                          window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+                        } catch { window.alert("Community export failed. Check platform access or export limit."); }
+                      }}>Export registered community (CSV)</button>
                       <h3>Dashboard Accounts</h3>
-                      {selectedStreamer.dashboard_accounts?.map((account: any) => (
+                      <div className="kcms-bounded-list" role="region" aria-label="Dashboard accounts" tabIndex={0}>{selectedStreamer.dashboard_accounts?.map((account: any) => (
                         <div className="streamer-row" key={account.id}>
                           <div>
                             <strong>{account.username}</strong>
@@ -1239,10 +1252,10 @@ function App() {
                             {account.is_active ? "Active" : "Inactive"}
                           </span>
                         </div>
-                      ))}
+                      ))}</div>
 
                       <h3>Platform Audit Logs</h3>
-                      {auditLogs.length === 0 ? (
+                      <div className="kcms-bounded-list" role="region" aria-label="Platform audit logs" tabIndex={0}>{auditLogs.length === 0 ? (
                         <p>No platform audit logs found.</p>
                       ) : (
                         auditLogs.map((log) => (
@@ -1254,7 +1267,7 @@ function App() {
                             <small>{log.actor_role}</small>
                           </div>
                         ))
-                      )}
+                      )}</div>
                     </>
                   )}
                 </div>
@@ -1331,7 +1344,7 @@ function App() {
                   </button>
                 </div>
 
-                {loadingOverview && !visibleOverview ? (
+                <div className="kcms-bounded-list" role="region" aria-label="Recent community activity" tabIndex={0}>{loadingOverview && !visibleOverview ? (
                   <p>Loading community activity...</p>
                 ) : visibleOverview?.recent_activity.length ? (
                   visibleOverview.recent_activity.map((event) => (
@@ -1353,7 +1366,7 @@ function App() {
                   ))
                 ) : (
                   <p>No community activity recorded yet.</p>
-                )}
+                )}</div>
               </div>
             </>
           )}
@@ -1471,6 +1484,7 @@ function App() {
                   </div>
                 )}
               </div>
+
 
               {editingMember && (
                 <div className="content-card create-form-card">
@@ -1860,9 +1874,14 @@ function App() {
           {!platform && staffCan("settings") && page === "settings" && (
             <>
               <div className="welcome kcms-compact-welcome"><div className="eyebrow">INTEGRATIONS</div>
-                <h2>Streamer Settings</h2><p>Configure integrations and notification destinations here.</p></div>
-              <StreamerOnboarding />
-              <KickConnectionPanel />
+                <h2>Streamer Settings</h2><p>Configure your account, integrations and backups.</p></div>
+              <div className="content-card"><div className="section-heading"><div><h3>Settings layout</h3><p>{classicSettings?"Classic layout":"Experimental section navigation"}</p></div><button type="button" className="secondary-button" onClick={toggleSettingsLayout}>{classicSettings?"Try section layout":"Use classic layout"}</button></div>
+              {!classicSettings&&<nav aria-label="Settings sections" style={{display:"flex",gap:8,flexWrap:"wrap"}}>{[["profile","Profile"],["kick","Kick"],["discord","Discord setup"],["notifications","Notifications"],...(session.data?.account?.role==="owner"?[["backup","Backup & restore"]]:[])].map(([id,label])=><button type="button" key={id} aria-pressed={settingsSection===id} className={settingsSection===id?"action-button":"secondary-button"} onClick={()=>setSettingsSection(id)}>{label}</button>)}</nav>}</div>
+              {!classicSettings&&settingsSection==="profile"&&<div className="content-card"><h3>Account profile</h3><div className="detail-grid"><div><small>Streamer</small><strong>{session.data?.streamer?.name}</strong></div><div><small>Username</small><strong>{session.data?.account?.username}</strong></div><div><small>Role</small><strong>{session.data?.account?.role}</strong></div></div></div>}
+              <div hidden={!classicSettings&&settingsSection!=="discord"}><StreamerOnboarding showKick={classicSettings}/></div>
+              {session.data?.account?.role === "owner" && <div hidden={!classicSettings&&settingsSection!=="backup"}><ConfigurationTransfer /></div>}
+              <div hidden={!classicSettings&&settingsSection!=="kick"}><KickConnectionPanel /></div>
+              <div hidden={!classicSettings&&settingsSection!=="notifications"}>
               <SlotCallNotificationSettings />
               {session.data?.account?.role === "owner" && <PredictionChannelSettings />}
               <div className="content-card">
@@ -1901,6 +1920,7 @@ function App() {
                       <td>{item.last_error || "—"}{item.status === "failed" && <button className="secondary-button" onClick={() => void handleRetryGiveawayNotification(item.id)}>Retry failed delivery</button>}</td>
                     </tr>)}
                   </tbody></table></div>}
+              </div>
               </div>
             </>
           )}

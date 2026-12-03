@@ -6,7 +6,7 @@ import logging
 
 logger = logging.getLogger("uvicorn.error.kcms.performance")
 _current = ContextVar("kcms_webhook_timing", default=None)
-_FIELDS = ("signature", "streamer_lookup", "claim", "dispatch", "bot_token", "kick_api", "finish")
+_FIELDS = ("signature", "streamer_lookup", "claim", "dispatch", "economy_rewards", "bot_token", "kick_api", "finish")
 
 
 @contextmanager

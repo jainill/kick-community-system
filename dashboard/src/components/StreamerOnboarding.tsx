@@ -4,7 +4,7 @@ import KickConnectionPanel from "./KickConnectionPanel";
 
 type Status={can_manage:boolean;kick_connected:boolean;kick_username:string|null;discord_guild_id:string|null;discord_ready:boolean;discord_notification_channel_id:string|null;discord_oauth_configured:boolean;bot_invite_url:string|null};
 function errorText(e:unknown){const d=(e as {response?:{data?:{detail?:string}}})?.response?.data?.detail;return d || "Connection failed. Check the API server logs.";}
-export default function StreamerOnboarding(){
+export default function StreamerOnboarding({showKick=true}:{showKick?:boolean}){
  const [status,setStatus]=useState<Status|null>(null);const [guild,setGuild]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");
  async function refresh(){try{const r=await api.get<Status>("/dashboard/onboarding/status");setStatus(r.data);setGuild(g=>g||r.data.discord_guild_id||"");setError("");}catch(e){setError(errorText(e));}}
  useEffect(()=>{void refresh();},[]);
@@ -12,7 +12,8 @@ export default function StreamerOnboarding(){
  async function disconnect(){if(!window.confirm("Disconnect this Discord server? Winner announcements will be disabled until another channel is selected."))return;setBusy(true);try{await api.post("/dashboard/onboarding/discord/disconnect");await refresh();}catch(e){setError(errorText(e));}finally{setBusy(false);}}
  return <div className="content-card"><div className="section-heading"><div><h3>Streamer Setup</h3><p>Connect your channel and server. KCMS developer credentials are managed by the platform owner.</p></div><button className="secondary-button" onClick={()=>void refresh()}>Refresh status</button></div>
  <div className="detail-grid"><div><small>Kick</small><strong>{status?.kick_connected?`Connected @${status.kick_username}`:"Not connected"}</strong></div><div><small>Discord</small><strong>{status?.discord_guild_id?`Server ${status.discord_guild_id}`:"Not connected"}</strong></div><div><small>Winner notifications</small><strong>{status?.discord_ready?"Channel configured":"Needs channel selection"}</strong></div></div>
- <KickConnectionPanel />
+ {status&&<div style={{marginTop:12}}><h4>Setup checklist</h4><p>{status.kick_connected?"✓":"○"} Connect Kick channel · {status.discord_guild_id?"✓":"○"} Link Discord server · {status.discord_ready?"✓":"○"} Select winner notification channel</p><small>These indicators reflect saved configuration, not live delivery. Test a notification before going live.</small></div>}
+ {showKick&&<KickConnectionPanel />}
  <div style={{marginTop:16}}><h3>Discord Server</h3><p>Invite the KCMS bot, then authorize the server you own or manage. After connecting, choose the announcement channel below.</p>
  {status?.bot_invite_url&&<a href={status.bot_invite_url} target="_blank" rel="noopener noreferrer">Invite KCMS Discord Bot</a>}
  {!status?.discord_oauth_configured&&<p>Discord self-service OAuth is not configured yet. The platform owner must configure its Discord application callback first.</p>}

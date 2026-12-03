@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from backend.app.services.economy_rewards import EconomyRules, load_rules, save_rules
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -694,3 +695,18 @@ def refund_shop_purchase(
     except Exception:
         db.rollback()
         raise
+
+
+@router.get("/economy")
+def economy_settings(account: DashboardAccount = Depends(read_access), db: Session = Depends(get_db)):
+    return {"rules": load_rules(db, account.streamer_id).model_dump(), "can_manage": account.role in ("owner", "admin")}
+
+
+@router.put("/economy")
+def update_economy(payload: EconomyRules, account: DashboardAccount = Depends(require_owner_or_admin), db: Session = Depends(get_db)):
+    before = save_rules(db, account.streamer_id, payload)
+    record_audit_log(db, streamer_id=account.streamer_id, actor_role=account.role,
+        action="economy_rules_updated", target_type="economy", before_data=before,
+        after_data={**payload.model_dump(), "dashboard_account_id": account.id}, source="dashboard")
+    db.commit()
+    return {"rules": payload.model_dump(), "can_manage": True}

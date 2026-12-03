@@ -61,6 +61,10 @@ bot.tree.add_command(search_user)
 bot.tree.add_command(audit_logs)
 bot.tree.add_command(set_user_role)
 
+from discord_bot.commands.member import MEMBER_COMMANDS
+for member_command in MEMBER_COMMANDS:
+    bot.tree.add_command(member_command)
+
 
 @bot.tree.command(
     name="ping",

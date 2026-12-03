@@ -1,3 +1,4 @@
+import EconomyRewardsPanel from "./EconomyRewardsPanel";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   getPointsOverview,
@@ -236,6 +237,7 @@ export default function PointsShopPage() {
         <div className="stat-card"><span>Total Points Spent</span><strong>{loading ? "..." : (overview?.points.total_spent ?? 0).toLocaleString()}</strong><small>Lifetime spent or deducted</small></div>
       </div>
 
+      <EconomyRewardsPanel />
       <div className="content-card">
         <div className="section-heading"><div><h3>Member Points ({filteredMembers.length})</h3><p>Search balances and adjust points for approved members.</p></div></div>
         <div className="form-grid"><label>Search members<input value={memberSearch} onChange={e => setMemberSearch(e.target.value)} placeholder="Kick or Rainbet username" /></label></div>

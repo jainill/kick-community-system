@@ -2,6 +2,7 @@ import AnimatedValue from "./AnimatedValue";
 import { uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
+import { useRequestGate } from "./useRequestGate";
 
 const formatPrediction = (value: string | number | null | undefined) => {
   if (value === null || value === undefined || value === "") return "—";
@@ -22,11 +23,15 @@ export default function HuntPredictionsPanel({huntId, huntTitle}:{huntId:number;
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const url=`/bonus-hunts/${huntId}/predictions`;
-  async function refresh(silent=false){try{const r=await api.get<Data>(url);setData(r.data);if(!silent)setNotice("");}catch(e){if(!silent)setNotice(message(e));}}
+  const readGate = useRequestGate(huntId);
+  async function refresh(silent=false, background=false){
+    const read=readGate.begin(background);if(!read)return;
+    try{const r=await api.get<Data>(url,{signal:read.signal,timeout:15000});if(read.isCurrent()){setData(r.data);if(!silent)setNotice("");}}
+    catch(e){if(read.isCurrent()&&!silent)setNotice(message(e));}finally{read.finish();}
+  }
   function message(e:unknown){const err=e as {response?:{data?:{detail?:string}}};const d:unknown=err.response?.data?.detail;return typeof d==="string"?d:"Request failed. Check your backend.";}
   useEffect(()=>{setData(null);setNotice("");setEditKey("");setEditValue("");setTab("balance");void refresh();
-    let pending=false;
-    const update=async()=>{if(pending||document.hidden)return;pending=true;try{await refresh(true);}finally{pending=false;}};
+    const update=async()=>{if(document.hidden)return;await refresh(true,true);};
     const timer=window.setInterval(()=>void update(),2000);
     const visible=()=>{if(!document.hidden)void update();};
     document.addEventListener("visibilitychange",visible);

@@ -17,23 +17,33 @@ from backend.app.services.shop_notifications import batch_due_rewards, current_d
 
 logger = logging.getLogger(__name__)
 
+ACTIVE_POLL_SECONDS = 1
+MAX_IDLE_POLL_SECONDS = 5
+
+
+def next_poll_interval(previous, worked):
+    """Back off empty polls only; restore normal throughput on work or error."""
+    return ACTIVE_POLL_SECONDS if worked else min(MAX_IDLE_POLL_SECONDS, previous * 2)
+
 
 def attach_notification_worker(bot: discord.Client):
-    @tasks.loop(seconds=1)
+    @tasks.loop(seconds=ACTIVE_POLL_SECONDS)
     async def deliver_pending_notifications():
         # Claim one eligible record before making an external API call.
         db = SessionLocal()
+        worked = False
         delivery_id = None
         guild_id = None
         channel_id = None
         content = None
         try:
             now = datetime.now(timezone.utc)
-            db.query(NotificationDelivery).filter(
+            recovered = db.query(NotificationDelivery).filter(
                 NotificationDelivery.event_type.in_((POINTS, PURCHASE)),
                 NotificationDelivery.status == "sending",
                 NotificationDelivery.next_retry_at <= now,
             ).update({"status": "uncertain", "last_error": "Send interrupted; not automatically retried."}, synchronize_session=False)
+            worked = bool(recovered)
             db.commit()
             # Commit batch construction before claiming a delivery. Bounded work
             # keeps reward bursts from starving ordinary notifications.
@@ -41,6 +51,7 @@ def attach_notification_worker(bot: discord.Client):
                 if not batch_due_rewards(db, now):
                     db.rollback()
                     break
+                worked = True
                 db.commit()
             delivery = db.query(NotificationDelivery).join(
                 Streamer, Streamer.id == NotificationDelivery.streamer_id
@@ -51,7 +62,10 @@ def attach_notification_worker(bot: discord.Client):
                 or_(NotificationDelivery.next_retry_at.is_(None), NotificationDelivery.next_retry_at <= now),
             ).order_by(NotificationDelivery.created_at, NotificationDelivery.id).with_for_update(skip_locked=True).first()
             if delivery is None:
+                deliver_pending_notifications.change_interval(seconds=next_poll_interval(
+                    deliver_pending_notifications.seconds, worked))
                 return
+            deliver_pending_notifications.change_interval(seconds=ACTIVE_POLL_SECONDS)
             # The target guild must still be associated with this streamer.
             streamer = db.query(Streamer).filter(Streamer.id == delivery.streamer_id).first()
             if streamer is None or streamer.discord_guild_id != delivery.destination_guild_id:
@@ -75,6 +89,7 @@ def attach_notification_worker(bot: discord.Client):
             db.commit()
         except Exception:
             db.rollback()
+            deliver_pending_notifications.change_interval(seconds=ACTIVE_POLL_SECONDS)
             logger.exception("Failed to claim notification delivery")
             return
         finally:

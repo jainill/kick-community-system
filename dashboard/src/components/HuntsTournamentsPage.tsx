@@ -2,6 +2,7 @@ import AnimatedValue from "./AnimatedValue";
 import { uiPrompt, uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
+import { useRequestGate } from "./useRequestGate";
 
 type Bonus = {id:string;slot:string;bet:number;provider?:string;notes?:string;payout:number|null;multiplier:number|null};
 type Hunt = {id:number;title:string;status:string;starting_balance:number;current_balance:number;total_payout:number;total_bet:number;profit:number;total_bonuses:number;opened_bonuses:number;best_win:Bonus|null;best_multiplier:Bonus|null;break_even_remaining:number;break_even_multiplier:number|null;average_multiplier:number|null;roi_percent:number|null;entries:Bonus[];currency:string;goal_multiplier:number;notes:string;is_public:boolean;archived:boolean;history_hidden?:boolean;overlay_token:string;started_at?:string|null};
@@ -31,8 +32,13 @@ export default function HuntsTournamentsPage({kind}:{kind:"hunts"|"tournaments"}
   const [editEntry,setEditEntry]=useState<string|null>(null);const [editPayout,setEditPayout]=useState("");const [editMatch,setEditMatch]=useState<string|null>(null);const [scoreA,setScoreA]=useState("");const [scoreB,setScoreB]=useState("");
   const [options,setOptions]=useState({title:"",currency:"",balance:"0",goal:"100",notes:"",is_public:true});
 
-  async function refresh(quiet=false){try{const response=await api.get(base);setAll(huntsMode?response.data.hunts??[]:response.data.tournaments??[]);}catch(e){if(!quiet)setNotice(errorMessage(e));}}
-  useEffect(()=>{setAll([]);setSelectedId(null);setScreen("studio");setNotice("");void refresh();const interval=window.setInterval(()=>{if(!document.hidden)void refresh(true);},3500);return()=>window.clearInterval(interval);},[kind]);
+  const readGate = useRequestGate(kind);
+  async function refresh(quiet=false, background=false){
+    const read=readGate.begin(background);if(!read)return;
+    try{const response=await api.get(base,{signal:read.signal,timeout:15000});if(read.isCurrent())setAll(huntsMode?response.data.hunts??[]:response.data.tournaments??[]);}
+    catch(e){if(read.isCurrent()&&!quiet)setNotice(errorMessage(e));}finally{read.finish();}
+  }
+  useEffect(()=>{setAll([]);setSelectedId(null);setScreen("studio");setNotice("");void refresh();const interval=window.setInterval(()=>{if(!document.hidden)void refresh(true,true);},3500);return()=>window.clearInterval(interval);},[kind]);
   const current=all.find(x=>x.id===selectedId)??(screen==="studio"?all.find(x=>!historyStatus(x)):undefined);
   const hunt=huntsMode?current as Hunt|undefined:undefined;
   const tournament=!huntsMode?current as Tournament|undefined:undefined;
@@ -79,6 +85,15 @@ export default function HuntsTournamentsPage({kind}:{kind:"hunts"|"tournaments"}
 export function StreamOverlay(){
   const params=new URLSearchParams(window.location.search);const type=params.get("overlay");const token=params.get("token")||"";
   const [data,setData]=useState<Hunt|Tournament|null>(null);
-  useEffect(()=>{let active=true;const load=()=>void api.get(type==="hunt"?`/bonus-hunts/overlay/${encodeURIComponent(token)}`:`/tournaments/overlay/${encodeURIComponent(token)}`).then(r=>{if(active)setData(r.data)}).catch(()=>{if(active)setData(null)});load();const timer=window.setInterval(load,2500);return()=>{active=false;clearInterval(timer)}},[type,token]);
+  const readGate = useRequestGate(`${type}:${token}`);
+  useEffect(()=>{
+    setData(null);
+    const load=async()=>{
+      const read=readGate.begin(true);if(!read)return;
+      try{const r=await api.get(type==="hunt"?`/bonus-hunts/overlay/${encodeURIComponent(token)}`:`/tournaments/overlay/${encodeURIComponent(token)}`,{signal:read.signal,timeout:8000});if(read.isCurrent())setData(r.data);}
+      catch{if(read.isCurrent())setData(null);}finally{read.finish();}
+    };
+    void load();const timer=window.setInterval(()=>void load(),2500);return()=>window.clearInterval(timer);
+  },[type,token,readGate]);
   return <main className="b7-overlay"><h1>{data?.title||"KCMS Live"}</h1>{data&&(type==="hunt"?<><div className="b7-overlay-stats"><span>{(data as Hunt).opened_bonuses}/{(data as Hunt).total_bonuses} Bonuses</span><span>Start balance {fmt((data as Hunt).starting_balance)}</span><span>Payout {fmt((data as Hunt).total_payout)}</span></div>{(data as Hunt).entries.slice(-8).map(e=><div className="b7-overlay-row" key={e.id}>{e.slot} · {fmt(e.bet)} bet<strong>{e.payout===null?"Pending":`${fmt(e.payout)} · ${fmt(e.multiplier)}x`}</strong></div>)}</>:<>{(data as Tournament).rounds.slice(-1).map(r=><section key={r.number}><h2>Round {r.number}</h2>{r.matches.map(m=><div className="b7-overlay-row" key={m.id}>{(data as Tournament).participants.find(p=>p.id===m.a)?.kick_username} vs {(data as Tournament).participants.find(p=>p.id===m.b)?.kick_username||"BYE"}<strong>{(data as Tournament).participants.find(p=>p.id===m.winner)?.kick_username||"Waiting"}</strong></div>)}</section>)}</>)}</main>;
 }

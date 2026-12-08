@@ -3,6 +3,7 @@ import MessagePreview from "./MessagePreview";
 import { uiConfirm, uiPrompt, uiSlotChoice } from "./UiDialog";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../services/api";
+import { useRequestGate } from "./useRequestGate";
 
 type QueueStatus = "all" | "completed" | "removed";
 type SlotRequest = {
@@ -49,49 +50,49 @@ export default function SlotQueuePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const readGate = useRequestGate("slot-queue");
   async function refresh() {
+    const read=readGate.begin();if(!read)return;
+    const config={signal:read.signal,timeout:15000};
     setLoading(true); setError("");
     try {
       const [s, q, h, d, pick] = await Promise.all([
-        api.get<{ settings: QueueSettings }>("/slot-queue/settings"),
-        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { params: { status: "pending", limit: 200 } }),
-        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { params: { status: "all", limit: 100 } }),
-        api.get<{ deliveries: Delivery[] }>("/slot-queue/notifications"),
-        api.get<{ selection: Pick | null }>("/slot-queue/last-pick"),
+        api.get<{ settings: QueueSettings }>("/slot-queue/settings", config),
+        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { ...config, params: { status: "pending", limit: 200 } }),
+        api.get<{ requests: SlotRequest[] }>("/slot-queue/requests", { ...config, params: { status: "all", limit: 100 } }),
+        api.get<{ deliveries: Delivery[] }>("/slot-queue/notifications", config),
+        api.get<{ selection: Pick | null }>("/slot-queue/last-pick", config),
       ]);
+      if(!read.isCurrent())return;
       setSettings(s.data.settings);
       setRequests(q.data.requests);
       setHistory(h.data.requests.filter(x => x.status !== "pending"));
       setDeliveries(d.data.deliveries);
       setLastPick(pick.data.selection);
-    } catch (err) { setError(errorText(err)); }
-    finally { setLoading(false); }
+    } catch (err) { if(read.isCurrent())setError(errorText(err)); }
+    finally { if(read.isCurrent())setLoading(false);read.finish(); }
   }
 
   useEffect(() => { void refresh(); }, []);
 
   // Automatically update pending slots without reloading the page.
   useEffect(() => {
-    let active = true;
-
-    const timer = window.setInterval(() => {
-      void api.get<{ requests: SlotRequest[] }>(
-        "/slot-queue/requests",
-        { params: { status: "pending", limit: 200 } }
-      ).then(({ data }) => {
-        if (active) {
-          setRequests(data.requests);
-        }
-      }).catch(() => {
+    const poll = async () => {
+      if(document.hidden)return;
+      const read=readGate.begin(true);if(!read)return;
+      try {
+        const {data}=await api.get<{ requests: SlotRequest[] }>(
+          "/slot-queue/requests",
+          { params: { status: "pending", limit: 200 }, signal:read.signal, timeout:15000 }
+        );
+        if(read.isCurrent())setRequests(data.requests);
+      } catch {
         // Keep the last visible queue if a background check fails.
-      });
-    }, 2000);
-
-    return () => {
-      active = false;
-      window.clearInterval(timer);
+      } finally { read.finish(); }
     };
-  }, []);
+    const timer=window.setInterval(()=>void poll(),2000);
+    return()=>window.clearInterval(timer);
+  }, [readGate]);
 
   async function saveSettings(event: FormEvent) {
     event.preventDefault(); if (!settings) return;

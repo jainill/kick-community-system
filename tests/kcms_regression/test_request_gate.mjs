@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRequestGate } from '../../dashboard/src/components/requestGate.ts';
+const setup=()=>{const g=createRequestGate();g.activate();return g;};
+test('no overlapping background reads',()=>{const g=setup();const a=g.begin(true);assert.ok(a);assert.equal(g.begin(true),null);a.finish();assert.ok(g.begin(true));});
+test('manual refresh cancels stale background read',()=>{const g=setup();const a=g.begin(true),b=g.begin();assert.ok(a.signal.aborted);assert.equal(a.isCurrent(),false);assert.ok(b.isCurrent());a.finish();assert.equal(g.begin(true),null);});
+test('two manual refreshes preserve latest response',()=>{const g=setup();const a=g.begin(),b=g.begin();assert.ok(a.signal.aborted);assert.ok(!a.isCurrent());assert.ok(b.isCurrent());});
+test('navigation cancels old scope and prevents reopening',()=>{const g=setup();const a=g.begin();g.deactivate();assert.ok(a.signal.aborted);assert.ok(!a.isCurrent());assert.equal(g.begin(),null);});
+test('strict mode cleanup and reactivation invalidates old request',()=>{const g=setup();const a=g.begin();g.deactivate();g.activate();const b=g.begin();a.finish();assert.ok(!a.isCurrent());assert.ok(b.isCurrent());});
+test('background resumes after failed request finishes',()=>{const g=setup();const a=g.begin();a.finish();assert.ok(!a.isCurrent());assert.ok(g.begin(true));});

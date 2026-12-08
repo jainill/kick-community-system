@@ -21,11 +21,27 @@ class RegistrationError(Exception):
     pass
 
 class RegistrationAccessLogFilter(logging.Filter):
-    """Uvicorn access-log path is the third argument. Never emit OAuth query secrets."""
+    """Redact registration/OAuth queries and legacy overlay path credentials."""
     def filter(self, record):
-        args=record.args
-        if isinstance(args,tuple) and len(args)>=3 and isinstance(args[2],str) and args[2].split('?',1)[0].startswith(PREFIX+'/'):
-            record.args=(*args[:2],args[2].split('?',1)[0],*args[3:])
+        args = record.args
+        if not (isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str)):
+            return True
+        path = args[2].split('?', 1)[0]
+        api_prefix = '/api' if path.startswith('/api/') else ''
+        route = path[len(api_prefix):]
+        callbacks = {
+            '/kick/integration/callback', '/platform/kick-bot/callback',
+            '/dashboard/onboarding/discord/callback',
+        }
+        replacement = None
+        if route == PREFIX or route.startswith(PREFIX + '/') or route.rstrip('/') in callbacks:
+            replacement = path
+        for prefix in ('/bonus-hunts/overlay/', '/tournaments/overlay/'):
+            if route.startswith(prefix):
+                replacement = api_prefix + prefix + '[redacted]'
+                break
+        if replacement is not None:
+            record.args = (*args[:2], replacement, *args[3:])
         return True
 
 def now():

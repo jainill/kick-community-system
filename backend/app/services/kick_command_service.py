@@ -1,4 +1,5 @@
-﻿from backend.app.models.user import User
+﻿from sqlalchemy import func
+from backend.app.models.user import User
 
 
 def handle_signup(db, streamer_id: int, kick_username: str) -> str:
@@ -9,7 +10,7 @@ def handle_signup(db, streamer_id: int, kick_username: str) -> str:
         db.query(User)
         .filter(
             User.streamer_id == streamer_id,
-            User.kick_username.ilike(kick_username),
+            func.lower(User.kick_username) == func.lower(kick_username),
             User.status != "deleted",
         )
         .first()

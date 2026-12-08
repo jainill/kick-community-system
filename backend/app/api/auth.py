@@ -1,4 +1,6 @@
 
+from datetime import datetime, timedelta, timezone
+from backend.app.models.owner_security_event import OwnerSecurityEvent
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -10,7 +12,7 @@ from backend.app.services.service_policy import effective_permissions, enforce_d
 from backend.app.models.streamer import Streamer
 from backend.app.api.auth_dependencies import get_current_dashboard_user
 from backend.app.services.password_service import verify_password
-from backend.app.services.owner_security import record_login
+from backend.app.services.owner_security import record_login, encrypt_connection_ip, cutoff
 from backend.app.services.dashboard_session_service import (
     create_dashboard_session,
     revoke_dashboard_session,
@@ -38,6 +40,19 @@ def set_dashboard_cookie(response: Response, token: str):
         samesite="lax",
         path="/",
     )
+
+
+def enforce_login_throttle(db, streamer_id, account_id):
+    # Match the existing platform-owner policy; caller holds the account row lock.
+    recent_failures = db.query(OwnerSecurityEvent).filter(
+        OwnerSecurityEvent.scope == "streamer",
+        OwnerSecurityEvent.streamer_id == streamer_id,
+        OwnerSecurityEvent.account_id == account_id,
+        OwnerSecurityEvent.successful.is_(False),
+        OwnerSecurityEvent.created_at > datetime.now(timezone.utc) - timedelta(minutes=5),
+    ).count()
+    if recent_failures >= 10:
+        raise HTTPException(429, "Too many failed sign-in attempts. Try again later.")
 
 
 @router.post("/login")
@@ -77,11 +92,24 @@ def dashboard_login(
         .first()
     )
 
+    if account:
+        enforce_login_throttle(db, streamer.id, account.id)
+
     if not account or not verify_password(
         payload.password,
         account.password_hash if account else None,
     ):
-        record_login(db, request, "streamer", False, streamer.id, account.id if account else None)
+        if account:
+            # Commit the failure while the account row remains locked. Do not
+            # silently bypass the throttle if the failure cannot be persisted.
+            db.query(OwnerSecurityEvent).filter(OwnerSecurityEvent.created_at < cutoff()).delete(synchronize_session=False)
+            db.add(OwnerSecurityEvent(scope="streamer", successful=False,
+                streamer_id=streamer.id, account_id=account.id,
+                encrypted_ip=encrypt_connection_ip(request, get_settings()),
+                created_at=datetime.now(timezone.utc)))
+            db.commit()
+        else:
+            record_login(db, request, "streamer", False, streamer.id)
         raise HTTPException(
             status_code=401,
             detail="Invalid streamer or login credentials.",

@@ -5,7 +5,7 @@ import secrets
 from decimal import Decimal
 from pydantic import BaseModel, Field
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from backend.app.api.auth_dependencies import require_roles, require_owner_or_admin
 
@@ -115,7 +115,10 @@ def create(data: NewTournament, account: DashboardAccount = Depends(require_oper
     db.add(t); db.commit(); db.refresh(t); return render(db, t)
 
 @router.get("/overlay/{token}")
-def overlay(token: str, db: Session = Depends(get_db)):
+def overlay(token: str, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     from backend.app.models.streamer import Streamer
     for t in db.query(Tournament).join(Streamer, Streamer.id == Tournament.streamer_id).filter(Streamer.is_active.is_(True), Tournament.is_public.is_(True)).order_by(Tournament.id.desc()).limit(1000):
         if secrets.compare_digest((t.tournament_settings or {}).get("overlay_token", ""), token): return render(db, t, public=True)

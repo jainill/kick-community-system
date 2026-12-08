@@ -10,7 +10,7 @@ def get_user_points(db, streamer_id: int, kick_username: str) -> int | None:
         db.query(User)
         .filter(
             User.streamer_id == streamer_id,
-            User.kick_username.ilike(kick_username),
+            func.lower(User.kick_username) == func.lower(kick_username),
             User.status == "approved",
         )
         .first()
@@ -36,7 +36,7 @@ def get_user_rank(db, streamer_id: int, kick_username: str):
         db.query(User)
         .filter(
             User.streamer_id == streamer_id,
-            User.kick_username.ilike(kick_username),
+            func.lower(User.kick_username) == func.lower(kick_username),
             User.status == "approved",
         )
         .first()

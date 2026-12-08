@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import secrets
 from decimal import Decimal, ROUND_DOWN
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.app.api.auth_dependencies import require_roles, require_owner_or_admin
@@ -158,7 +158,10 @@ def create(data: NewHunt, account: DashboardAccount = Depends(require_operationa
     db.add(h); db.commit(); db.refresh(h); return details(h)
 
 @router.get("/overlay/{token}")
-def overlay(token: str, db: Session = Depends(get_db)):
+def overlay(token: str, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     from backend.app.models.streamer import Streamer
     for h in db.query(BonusHunt).join(Streamer, Streamer.id == BonusHunt.streamer_id).filter(Streamer.is_active.is_(True), BonusHunt.is_public.is_(True)).order_by(BonusHunt.id.desc()).limit(1000):
         if secrets.compare_digest((h.settings or {}).get("overlay_token", ""), token): return details(h, public=True)

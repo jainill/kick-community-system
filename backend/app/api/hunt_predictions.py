@@ -84,7 +84,7 @@ def serialize(event, rows, hunt):
 @router.get("/{hunt_id}/predictions")
 def get_predictions(hunt_id: int, account: DashboardAccount = Depends(operator), db: Session = Depends(get_db)):
     hunt, event = prediction_for(db, account.streamer_id, hunt_id)
-    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id).order_by(HuntPredictionGuess.updated_at).all() if event else []
+    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id, streamer_id=account.streamer_id).order_by(HuntPredictionGuess.updated_at).all() if event else []
     result = serialize(event, rows, hunt)
     ids = [r.discord_user_id for r in rows]
     people = db.query(User).filter(User.streamer_id == account.streamer_id,
@@ -265,5 +265,5 @@ def settle(hunt_id: int, account: DashboardAccount = Depends(operator), db: Sess
     hunt, event = prediction_for(db, account.streamer_id, hunt_id, lock=True, lock_hunt=True)
     settle_prediction_event(db, hunt, event, account)
     db.commit()
-    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id).all()
+    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id, streamer_id=account.streamer_id).all()
     return serialize(event, rows, hunt)

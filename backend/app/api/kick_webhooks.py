@@ -397,10 +397,23 @@ async def process_chat_message(db, streamer, payload, message_id):
         )
 
 
+MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024
+
+
+async def read_bounded_webhook_body(request: Request) -> bytes:
+    # Check actual streamed bytes, not just the untrusted Content-Length.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) > MAX_WEBHOOK_BODY_BYTES - len(body):
+            raise HTTPException(413, "Webhook payload too large.")
+        body.extend(chunk)
+    return bytes(body)
+
+
 @router.post("/webhooks/kick")
 async def receive_kick_webhook(request: Request):
     with webhook_timing():
-        raw_body = await request.body()
+        raw_body = await read_bounded_webhook_body(request)
         message_id = request.headers.get("Kick-Event-Message-Id")
         timestamp = request.headers.get("Kick-Event-Message-Timestamp")
         signature = request.headers.get("Kick-Event-Signature")

@@ -78,7 +78,7 @@ class GuessModal(discord.ui.Modal):
             if member is None:
                 await interaction.followup.send("Register using the Register button in your server before guessing.", ephemeral=True)
                 return
-            row = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id, discord_user_id=str(interaction.user.id), category=self.category).first()
+            row = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id, streamer_id=event.streamer_id, discord_user_id=str(interaction.user.id), category=self.category).first()
             if row is None:
                 row = HuntPredictionGuess(prediction_id=event.id, streamer_id=event.streamer_id,
                     discord_user_id=str(interaction.user.id), category=self.category, value=number)
@@ -289,7 +289,7 @@ def attach_hunt_prediction_worker(bot: discord.Client):
                     if not use_permanent:
                         bot.add_view(PredictionView(event_id), message_id=sent.id)
                 elif mode == "results" and event.status == "settled":
-                    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id).all()
+                    rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id, streamer_id=event.streamer_id).all()
                     balance_winners = winners(rows, "balance", Decimal(event.final_balance))
                     x_winners = winners(rows, "highest_x", Decimal(event.final_highest_x))
                     def describe(items):

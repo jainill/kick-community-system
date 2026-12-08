@@ -89,6 +89,28 @@ class Settings(BaseSettings):
     # Separate Platform Owner sessions.
     PLATFORM_SESSION_SECRET: SecretStr | None = None
     PLATFORM_SESSION_MAX_AGE: int = 86400
+    PLATFORM_IP_ALLOWLIST: str | None = None
+    PLATFORM_EMAIL_USERNAME: str | None = None
+    PLATFORM_EMAIL_RECIPIENT: str | None = None
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_SECURITY: str = "starttls"
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM: str | None = None
+    OWNER_EMAIL_LOGIN_ALERTS: bool = False
+    OWNER_EMAIL_SECURITY_ALERTS: bool = False
+    COMMUNITY_VPN_MODE: str = "disabled"
+    PROXYCHECK_API_KEY: SecretStr | None = None
+
+    # Optional IP security records; separate encryption key, disabled by default.
+    COMMUNITY_WEB_REGISTRATION_ENABLED: bool = False
+    COMMUNITY_REGISTRATION_ORIGIN: str | None = None
+    COMMUNITY_REGISTRATION_IP_ENABLED: bool = False
+    COMMUNITY_REGISTRATION_IP_KEY: SecretStr | None = None
+
+    OWNER_LOGIN_IP_ENABLED: bool = False
+    OWNER_LOGIN_IP_KEY: SecretStr | None = None
 
     @field_validator("APP_ENV")
     @classmethod

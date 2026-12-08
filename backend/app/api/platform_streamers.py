@@ -227,10 +227,15 @@ def update_streamer_status(
 ):
     streamer = db.query(Streamer).filter(
         Streamer.id == streamer_id
-    ).first()
+    ).with_for_update().first()
 
     if streamer is None:
         raise HTTPException(404, "Streamer not found.")
+
+    if payload.is_active:
+        from backend.app.services.service_policy import expiration_enforced
+        if expiration_enforced(db, streamer_id):
+            raise HTTPException(409, "Renew the service expiration or disable automatic suspension before reactivating.")
 
     previous_status = streamer.is_active
     new_status = payload.is_active

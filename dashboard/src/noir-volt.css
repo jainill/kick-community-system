@@ -1,0 +1,338 @@
+/* Batch 37.1: approved Noir & Volt; AB2 is used only for action buttons. */
+:root {
+ --bg:#101010;--sidebar:#161616;--header:#141414;--card:#1e1e1e;--elevated:#242424;--input:#141414;--hover:#292929;--border:#303030;
+ --volt:#c5ee78;--volt-hover:#d4f59a;--volt-pressed:#afd663;--blurple:#8d97e8;--blurple-hover:#a5adf2;
+ --text:#f5f5f5;--text-secondary:#c4c4c4;--text-muted:#999999;--selected:#293322;--success:#86d9a0;--warning:#e8be73;--error:#f08080;--info:#91b9ed;
+ --scroll-track:#161616;--scroll-thumb:#3d3d3d;--scroll-hover:#5c5c5c;--scroll-active:#c5ee78;
+ --primary-button:#accf69;--primary-button-hover:#badb7c;--primary-button-pressed:#9abb59;
+ --secondary-button:#7d88d0;--secondary-button-hover:#909add;--secondary-button-pressed:#6e79be;
+ --button-ink:#101010;--danger-surface:#392222;--warning-surface:#352b1e;--kick-brand:#53fc18;--discord-brand:#5865f2;
+ --radius:10px;--space:12px;--motion:160ms;--surface:var(--card);--accent:var(--volt);--muted:var(--text-muted);
+ font-family:Inter,Geist,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:var(--text);background:var(--bg);color-scheme:dark;
+}
+/* First implementation priority: global native scrollbars. */
+*{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track)}
+@supports selector(::-webkit-scrollbar){*{scrollbar-width:auto;scrollbar-color:auto}*::-webkit-scrollbar{width:9px;height:9px}*::-webkit-scrollbar-track{background:var(--scroll-track)}*::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:2px solid var(--scroll-track);border-radius:10px}*::-webkit-scrollbar-thumb:hover{background:var(--scroll-hover)}*::-webkit-scrollbar-thumb:active{background:var(--scroll-active)}*::-webkit-scrollbar-corner{background:var(--scroll-track)}}
+html,body,#root{min-width:320px;min-height:100%;background:var(--bg);color:var(--text)}
+.dashboard{height:100dvh;min-height:0;overflow:hidden;background:var(--bg)}
+.dashboard>.sidebar{height:100%;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;background:var(--sidebar);border-color:var(--border);position:relative}
+.dashboard>.sidebar>*{flex-shrink:0}
+.dashboard>.kcms-live-layout{height:100%;min-height:0;min-width:0;overflow:hidden}
+.dashboard>.kcms-live-layout>.main-content{height:100%;min-height:0;min-width:0;max-width:none;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
+.topbar{background:var(--header);border-color:var(--border);gap:12px;flex-wrap:wrap;padding:12px 0 20px}
+.kcms-sidebar-v2 .nav-item svg{color:var(--text-muted)}
+.kcms-sidebar-v2 .nav-item.active,.kcms-sidebar-v2 .nav-item[aria-current=page]{color:var(--volt);background:var(--selected);border-color:var(--border)}
+.kcms-sidebar-v2 .nav-item.active svg{color:var(--volt)}
+.glow{display:none!important}
+:root :is(.action-button,.submit-button,.kcms-chat-toggle,.kcms-chat-send button){background:var(--primary-button)!important;color:var(--button-ink)!important;border:1px solid var(--primary-button)!important;font-weight:650;opacity:1}
+:root :is(.action-button,.submit-button,.kcms-chat-toggle,.kcms-chat-send button):hover:not(:disabled){background:var(--primary-button-hover)!important;border-color:var(--primary-button-hover)!important}
+:root :is(.action-button,.submit-button,.kcms-chat-toggle,.kcms-chat-send button):active:not(:disabled){background:var(--primary-button-pressed)!important;border-color:var(--primary-button-pressed)!important}
+:root .secondary-button{background:var(--secondary-button)!important;color:var(--button-ink)!important;border:1px solid var(--secondary-button)!important;font-weight:650;opacity:1}
+:root .secondary-button:hover:not(:disabled){background:var(--secondary-button-hover)!important;border-color:var(--secondary-button-hover)!important}
+:root .secondary-button:active:not(:disabled){background:var(--secondary-button-pressed)!important;border-color:var(--secondary-button-pressed)!important}
+:root :is(.danger-button){background:var(--danger-surface)!important;color:var(--error)!important;border:1px solid #704343!important}
+:root .danger-button:hover:not(:disabled){background:#472929!important}
+:root :is(button,.nv-neutral-button){transition:background-color var(--motion),border-color var(--motion),color var(--motion),transform 100ms ease;max-width:100%;overflow-wrap:anywhere}
+:root :is(button):active:not(:disabled){transform:translateY(1px)}
+:root :is(button,input,select,textarea):disabled{opacity:.5!important;cursor:not-allowed!important}
+:root :is(button,input,select,textarea,a,summary,[tabindex]):focus-visible{outline:2px solid var(--volt)!important;outline-offset:2px}
+:root :is(input:not([type=checkbox]):not([type=radio]),select,textarea){background:var(--input)!important;color:var(--text)!important;border:1px solid var(--border)!important;border-radius:8px;min-width:0;max-width:100%;font:inherit;padding:10px 12px;line-height:1.4;transition:border-color var(--motion)}
+:root :is(input:not([type=checkbox]):not([type=radio]),select){min-height:40px}
+:root select{padding-right:28px;cursor:pointer;color-scheme:dark}
+:root select option{background:var(--elevated);color:var(--text)}
+:root textarea{resize:vertical}
+:root input::placeholder,:root textarea::placeholder{color:var(--text-muted)}
+:root input[type=file]{padding:6px!important;max-width:100%;height:auto}
+:root input[type=file]::file-selector-button{background:var(--elevated);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:8px 10px;margin-right:10px;cursor:pointer}
+:root input[type=checkbox],:root input[type=radio]{accent-color:var(--volt)}
+:root input[role=switch][type=checkbox],:root button[role=switch]{appearance:none;display:inline-block;position:relative;vertical-align:middle;width:42px!important;min-width:42px!important;height:24px!important;min-height:24px!important;margin:0 6px;flex:none;padding:0!important;border:1px solid #666!important;border-radius:30px!important;background:var(--elevated)!important;cursor:pointer;font-size:0;color:transparent;transition:background-color var(--motion),border-color var(--motion)}
+:root input[role=switch][type=checkbox]::before,:root button[role=switch]::before{content:'';display:block;position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--text-secondary);transition:transform var(--motion)}
+:root input[role=switch][type=checkbox]:checked,:root button[role=switch][aria-checked=true]{background:var(--volt)!important;border-color:var(--volt)!important}
+:root input[role=switch][type=checkbox]:checked::before,:root button[role=switch][aria-checked=true]::before{transform:translateX(18px);background:var(--button-ink)}
+:root .form-grid{gap:14px 16px;min-width:0;align-items:start}
+:root .form-grid label{min-width:0;display:grid;gap:7px;margin:0;line-height:1.45}
+:root .form-grid label:has(input[role=switch]){display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+:root .form-grid label :is(input,select,textarea){margin-top:0}
+:root .table-actions{gap:10px;flex-wrap:wrap;align-items:center}
+:root .table-wrapper{max-width:100%}
+:root .content-card,:root .stat-card{min-width:0;border-color:var(--border);background:var(--card);box-shadow:none;overflow-wrap:anywhere}
+:root .stat-card strong,:root .kcms-command-stats strong,:root .kcms-slot-hero-stats strong,:root .b12-metric strong,:root .b11-stat strong{color:var(--text);font-variant-numeric:tabular-nums}
+.nv-number{font-variant-numeric:tabular-nums}
+:root .streamer-table th{background:var(--elevated);color:var(--text-secondary)}
+:root .streamer-table td{border-color:var(--border)}
+:root a{color:var(--blurple-hover);overflow-wrap:anywhere;text-underline-offset:3px}
+:root .active-status{background:var(--selected);color:var(--success)!important}
+:root .suspended-status{background:var(--danger-surface);color:var(--error)!important}
+:root :is(.nav-item[aria-current=page],.kcms-command-tabs button[aria-pressed=true],.kcms-owner-control button[aria-pressed=true],.kcms-queue-tab-active,.login-tabs button.selected){background:var(--selected)!important;color:var(--volt)!important;border-color:var(--volt)!important}
+:root .detail-grid>div{display:flex;flex-direction:column;gap:7px;min-width:0;overflow-wrap:anywhere}
+.nv-dialog{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--border);border-radius:14px;background:var(--elevated);color:var(--text);padding:24px;animation:nv-enter 160ms ease-out}
+.nv-dialog::backdrop{background:rgba(0,0,0,.66)}
+.nv-dialog h2{margin:0 0 14px;font-size:20px}.nv-dialog p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;color:var(--text-secondary);margin:0 0 18px}.nv-dialog input{width:100%;margin:0 0 16px}.nv-dialog-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}.nv-neutral-button{background:var(--card);color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font:inherit}.nv-neutral-button:hover{background:var(--hover)}
+.nv-participants{height:340px;max-height:48dvh;overflow:auto;display:grid;align-content:start;gap:8px;padding:4px 7px 4px 0;overscroll-behavior:contain}.nv-participant{display:grid;gap:7px;padding:12px;border:1px solid var(--border);background:var(--elevated);border-radius:var(--radius);overflow-wrap:anywhere}.nv-participant small{color:var(--text-muted)}.nv-participant .table-actions{margin:4px 0 0}.nv-participant button{font-size:12px;padding:6px 9px}
+.nv-number-stepper{display:flex;gap:5px;align-items:center}.nv-number-stepper input{width:58px!important;text-align:center;padding:6px!important}.nv-number-stepper button{min-width:30px;padding:7px!important}
+.nv-prediction-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:14px 0}.nv-prediction-stats>div{background:var(--elevated);padding:12px;border:1px solid var(--border);border-radius:8px;display:grid;gap:8px}.nv-prediction-stats strong{font-size:20px;color:var(--text)}.nv-prediction-status{font-size:13px!important;color:var(--info)!important}.nv-prediction-status[data-status=open]{color:var(--success)!important}.nv-prediction-status[data-status=closed]{color:var(--warning)!important}.nv-guess-editor{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.nv-guess-editor input{width:110px!important;max-width:100%}.nv-guess-editor button{padding:7px 10px}
+.nv-deliveries{margin-top:14px;max-height:400px;overflow:auto}.nv-deliveries .streamer-table{width:100%;min-width:0!important;table-layout:fixed}.nv-deliveries .streamer-table :is(td,th){white-space:normal;overflow-wrap:anywhere;word-break:normal;vertical-align:top}.nv-deliveries .streamer-table td button{margin-top:8px}
+.nv-message-preview{display:grid;gap:8px;padding:12px;background:var(--input);border:1px solid var(--border);border-radius:8px;margin:10px 0;min-width:0}.nv-message-preview>div{white-space:pre-wrap;overflow-wrap:anywhere}.nv-message-preview small{color:var(--text-muted)}
+.nv-team-status{width:118px;min-width:118px;min-height:40px;text-align:center}.nv-setup-section{border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:16px;display:grid;gap:10px;overflow-wrap:anywhere}.nv-setup-section :is(h3,h4,p){margin:0}.nv-setup-section small{line-height:1.6}.nv-backup .detail-grid{margin:16px 0}.nv-backup>label{display:grid;gap:10px;max-width:100%;margin:16px 0}
+@keyframes nv-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+:root .nv-page-enter,:root .nv-participant,:root .nv-winner-reveal{animation:nv-enter 180ms ease-out}
+.nv-dialog.nv-closing{animation:nv-exit 120ms ease-in both}
+@keyframes nv-exit{to{opacity:0;transform:translateY(4px)}}
+:root .kcms-gw-stage-actions{flex-wrap:wrap;align-items:center}
+:root .kcms-gw-draw-count{white-space:normal;flex-wrap:wrap}
+:root .kcms-gw-reel-focus{background:transparent}
+:root .kcms-gw-reel-indicator{background:var(--volt)}
+:root .kcms-gw-reel-line.result{min-height:63px;height:auto;max-height:160px;overflow:auto;white-space:pre-line}
+:root .kcms-page-community .table-actions{margin:12px 0}
+:root .kcms-owner-control button:not([class]):not([aria-pressed]){background:var(--elevated);color:var(--text);border-color:var(--border)}
+:root .kcms-owner-control button:not([class]):not([aria-pressed]):hover:not(:disabled){background:var(--hover);border-color:var(--volt)}
+:root .kcms-owner-control form button:not([type=button]):not([aria-pressed]){background:var(--primary-button);color:var(--button-ink);border-color:var(--primary-button)}
+:root .kcms-owner-control form button:not([type=button]):not([aria-pressed]):hover:not(:disabled){background:var(--primary-button-hover)}
+:root .kcms-owner-control form button:not([type=button]):not([aria-pressed]):active:not(:disabled){background:var(--primary-button-pressed)}
+:root .kcms-owner-control .owner-check input[role=switch]{margin:0}
+:root .kcms-owner-control .owner-check{gap:8px;min-width:0}
+:root .nv-slot-panel{animation:nv-enter 160ms ease-out}
+:root .kcms-gw-active .detail-grid>div{gap:8px}
+:root .kcms-page-overview .stat-card strong .nv-number,:root .kcms-page-points-shop .stat-card strong .nv-number{display:inline;color:var(--text);font-size:inherit}
+:root .stat-card strong .nv-number{display:inline;color:inherit;font-size:inherit}
+@media(max-width:600px){:root .dashboard .stat-grid,:root .dashboard .form-grid{grid-template-columns:minmax(0,1fr)}:root .dashboard .kcms-gw-board{min-width:0}:root .dashboard .detail-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:740px){.dashboard>.kcms-live-layout>.main-content{padding:18px 12px;min-width:0}.topbar{align-items:flex-start}.nv-dialog{padding:16px}.nv-deliveries .streamer-table{font-size:11px}.nv-deliveries .streamer-table :is(td,th){padding:7px 5px}.nv-number-stepper{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:0s!important;animation-duration:0.001ms!important;animation-iteration-count:1!important}.kcms-gw-spinning-track{animation:none!important}}
+
+.nv-switch-field{display:grid;gap:8px;align-items:start;margin:0}.nv-switch-field small{color:var(--text-muted);line-height:1.4}
+
+/* Batch 37.1 R2: targeted refinement; approved palette remains unchanged. */
+:root{--motion:210ms}
+:root .nv-purchase-filters{margin-bottom:20px}
+:root .nv-queue-history>summary{padding:8px 12px;list-style-position:inside}
+:root .nv-history-filters{margin:12px 0 20px;align-items:flex-end}
+:root .nv-history-filters label{display:grid;gap:7px}
+:root .nv-form-submit{margin-top:18px;align-self:start;width:fit-content}
+.nv-selected-slot .nv-slot-field{display:grid;gap:6px;padding:14px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow-wrap:anywhere}
+.nv-slot-field small{color:var(--text-muted);font-size:12px}.nv-slot-name{font-size:26px;line-height:1.3;color:var(--volt)}.nv-slot-user{font-size:20px;color:var(--blurple-hover)}
+:root .nv-guess-table{table-layout:fixed;min-width:0!important;width:100%}
+.nv-guess-index{width:8%}.nv-guess-member{width:33%}.nv-guess-value{width:20%}.nv-guess-action{width:39%}
+:root .nv-guess-table :is(th,td){white-space:normal;overflow-wrap:anywhere;vertical-align:middle}
+:root .nv-guess-editor{display:flex;gap:6px;flex-wrap:wrap;max-width:100%}
+:root .nv-guess-editor input{width:100%!important;max-width:110px;min-width:0!important}
+:root .nv-guess-editor button{min-width:0;white-space:normal}
+.nv-info-panel,:root .nv-setup-section{background:var(--elevated);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;color:var(--text-secondary);line-height:1.6}
+:root .nv-notification-group{display:grid;gap:14px;max-width:760px;margin:16px 0;padding:18px;background:var(--elevated);border:1px solid var(--border);border-radius:var(--radius);min-width:0}
+.nv-notification-group h4,.nv-notification-group p{margin:0}
+.nv-notification-group label{display:grid;gap:7px;min-width:0}
+.nv-notification-group label :is(select,textarea){width:100%;max-width:100%;box-sizing:border-box}
+.nv-notification-group .nv-notification-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:300px}
+:root .nv-notification-settings .nv-compact-save{width:fit-content;max-width:100%;justify-self:start;min-height:38px;padding:9px 14px;white-space:normal}
+:root .nv-compact-save{width:fit-content;justify-self:start;max-width:100%;min-height:38px;padding:9px 14px}
+:root .nv-streamer-details .detail-grid>div,.nv-control-metrics>div{background:var(--elevated);border:1px solid var(--border);padding:14px;border-radius:var(--radius);display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+:root .nv-streamer-details .detail-grid{margin:16px 0}.nv-streamer-details .status{width:fit-content}
+.nv-control-summary,.nv-platform-operations{margin-top:18px;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.nv-control-summary h4{margin:0 0 12px}.nv-control-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:18px}.nv-control-metrics small{color:var(--text-muted)}
+.nv-management-options{display:flex;flex-wrap:wrap;gap:8px}.nv-management-options button{min-height:42px;padding:10px 14px}
+.nv-management-dialog{width:min(1100px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+.nv-management-header{display:flex;justify-content:space-between;align-items:center;gap:12px;position:sticky;top:-24px;background:var(--elevated);padding:10px 0;z-index:2;border-bottom:1px solid var(--border);margin-bottom:14px}.nv-management-header h2{margin:0 0 5px}
+.nv-management-dialog .kcms-bounded-list{max-height:48dvh;overflow:auto;margin:14px 0}.nv-management-dialog table{width:100%;border-collapse:collapse}.nv-management-dialog :is(th,td){padding:10px;text-align:left;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.nv-management-dialog form{display:grid;gap:10px;margin-top:16px;padding:14px;border:1px solid var(--border);border-radius:var(--radius)}.nv-management-dialog form label{display:grid;gap:6px}.nv-management-dialog form button{width:fit-content}
+:root :is(.nv-page-enter,.nv-participant,.nv-winner-reveal,.nv-notification-group,.nv-control-summary,.nv-platform-operations){animation:nv-enter 240ms ease-out}
+:root :is(.nav-item,.stat-card,.content-card,input[role=switch],button[role=switch]){transition:background-color var(--motion),border-color var(--motion),color var(--motion)}
+:root details[open]>summary~*{animation:nv-enter 210ms ease-out}
+@media(max-width:650px){.nv-guess-index{width:8%}.nv-guess-member{width:28%}.nv-guess-value{width:20%}.nv-guess-action{width:44%}.nv-guess-table :is(td,th){padding:6px!important;font-size:12px}.nv-management-dialog{padding:14px}.nv-management-header{top:-14px}.nv-notification-group{padding:12px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important;animation-duration:.001ms!important;animation-iteration-count:1!important}}
+
+.nv-operation-groups{display:grid;gap:10px}.nv-operation-groups>div{border-bottom:1px solid var(--border);padding:8px 0}.nv-operation-groups small{color:var(--text-muted)}.nv-platform-operations .owner-operations{border:0;padding:0;margin:0}
+
+/* Batch 37.1 R3 — scoped layout corrections and approved motion. */
+:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;--space-8:32px;--motion:220ms;--ease-out:cubic-bezier(.22,1,.36,1)}
+/* Digit windows keep all content at stable width, including decimal/grouping marks. */
+:root .nv-number{position:relative;display:inline-block;white-space:nowrap;font-variant-numeric:tabular-nums;color:inherit;font-size:inherit;line-height:1.25}
+:root .nv-number .nv-number-visual{display:inline-flex!important;align-items:center;gap:0!important;color:inherit!important;font-size:inherit!important;line-height:1.25;white-space:nowrap}
+:root .nv-number .nv-digit-window{display:inline-block!important;vertical-align:baseline;height:1.25em;width:.64em;min-width:.64em;overflow:hidden;color:inherit!important;font-size:inherit!important;line-height:1.25em;text-align:center;margin:0!important;padding:0!important}
+:root .nv-number .nv-digit-strip{display:block!important;color:inherit!important;font-size:inherit!important;line-height:1.25em}
+:root .nv-number .nv-digit-line{display:block!important;height:1.25em;line-height:1.25em;font-size:inherit!important;color:inherit!important;margin:0!important;padding:0!important}
+:root .nv-number .nv-digit-punctuation{display:inline!important;color:inherit!important;font-size:inherit!important;line-height:1.25em;margin:0!important;padding:0!important}
+.nv-sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important}
+/* Navigation is distinct from actions. Explicit neutral buttons for routine tasks. */
+:root .nv-neutral-button{background:var(--elevated)!important;color:var(--text)!important;border:1px solid var(--border)!important;min-height:34px;width:auto;max-width:100%;font-weight:550;border-radius:8px;padding:8px 12px;cursor:pointer}
+:root .nv-neutral-button:hover:not(:disabled){background:var(--hover)!important;border-color:var(--scroll-hover)!important}
+:root :is(.nv-tabs,.kcms-command-tabs,.kcms-prediction-tabs,.owner-tabs){display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:5px;background:var(--input);border:1px solid var(--border);border-radius:10px;min-width:0;width:fit-content;max-width:100%;margin-bottom:16px}
+:root :is(.nv-tabs,.kcms-command-tabs,.kcms-prediction-tabs,.owner-tabs)>button{width:auto!important;min-width:0!important;min-height:36px;padding:8px 13px!important;border-radius:7px!important;background:transparent!important;color:var(--text-secondary)!important;border:1px solid transparent!important;font-weight:550!important;white-space:normal}
+:root :is(.nv-tabs,.kcms-command-tabs,.kcms-prediction-tabs,.owner-tabs)>button:hover:not(:disabled){background:var(--hover)!important;color:var(--text)!important}
+:root :is(.nv-tabs,.kcms-command-tabs,.kcms-prediction-tabs,.owner-tabs)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected)!important;color:var(--volt)!important;border-color:#455238!important}
+:root .nv-nav-group-item{width:100%;min-width:0;flex-shrink:0}
+:root .nv-nav-group-item .nav-item{width:100%;text-align:left}
+:root .nv-nav-group-item .sidebar-label{margin:18px 0 6px;font-size:10px;color:var(--text-muted);line-height:1.3}
+/* Fix spacing on the actual parent layouts rather than a single child margin. */
+:root .main-content .nv-purchase-filters{margin:12px 0 24px!important;padding-bottom:12px!important;border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:end}
+:root .main-content .nv-queue-history{padding:4px 4px 0}
+:root .main-content .nv-queue-history>summary{padding:6px 0 12px!important;list-style-position:inside}
+:root .main-content .nv-history-filters{display:flex;align-items:flex-end;gap:12px;margin:14px 0 24px!important;padding-bottom:8px;border-bottom:1px solid var(--border)}
+:root :is(.nv-slot-panel,.main-content) .nv-form-submit{margin-top:22px!important;justify-self:start;width:fit-content!important;min-height:38px}
+:root .nv-selected-slot{width:min(560px,calc(100vw - 32px))}
+:root .nv-selected-slot .nv-slot-field{padding:18px;margin-bottom:14px;background:var(--card)}
+:root .nv-slot-name{font-size:30px!important;font-weight:700;color:var(--volt);line-height:1.25}
+:root .nv-slot-user{font-size:24px!important;font-weight:650;color:var(--blurple-hover);line-height:1.3}
+:root .nv-slot-picker-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+:root .nv-slot-picker-actions>button{width:auto!important;min-height:42px;padding:10px 16px}
+/* Prediction edit uses the existing guess cell and separate action cell. */
+:root .main-content .nv-guess-table{table-layout:fixed!important;width:100%!important;min-width:0!important}
+:root .nv-guess-table .nv-guess-index{width:7%}.nv-guess-table .nv-guess-member{width:33%}.nv-guess-table .nv-guess-value{width:27%}.nv-guess-table .nv-guess-action{width:33%}
+:root .nv-guess-table tbody td{height:58px;vertical-align:middle!important}
+:root .nv-guess-table .nv-guess-input{display:flex;align-items:center;min-width:0;max-width:160px}
+:root .nv-guess-table .nv-guess-input input{width:100%!important;max-width:100%!important;min-width:0!important;min-height:34px;padding:6px 9px!important;box-sizing:border-box}
+:root .nv-guess-table .nv-guess-editor{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+:root .nv-guess-table .nv-guess-editor button{min-height:34px;padding:7px 10px!important;min-width:0!important;width:auto!important}
+/* Shared notification layouts and save action rows. */
+:root .nv-form-stack{display:grid;gap:16px;min-width:0;max-width:900px;width:100%;box-sizing:border-box}
+:root .nv-notify-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+:root :is(.nv-notify-fields,.nv-form-stack,.nv-notification-group) label{display:grid;gap:8px;margin:0;min-width:0}
+:root :is(.nv-notify-fields,.nv-form-stack,.nv-notification-group) label :is(select,textarea,input:not([type=checkbox])){width:100%;box-sizing:border-box;max-width:100%;margin:0}
+:root .nv-notify-actions{display:flex;justify-content:flex-start;gap:10px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap}
+:root .main-content .nv-notification-group{width:100%;max-width:900px;box-sizing:border-box;padding:20px;gap:16px;margin:16px 0 20px}
+:root :is(.nv-inline-switch,.nv-notification-toggle,.form-grid label.nv-inline-switch){display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap;gap:10px!important;width:fit-content;max-width:100%;min-height:30px}
+:root :is(.nv-inline-switch,.nv-notification-toggle) input[role=switch]{margin:0!important;flex:0 0 42px}
+:root .nv-notification-group .nv-notification-toggle span{color:var(--text-secondary);font-weight:550}
+:root .nv-notification-settings :is(.nv-compact-save,.nv-notification-group>button){width:fit-content!important;max-width:100%;min-width:0!important;min-height:36px;padding:8px 13px!important;justify-self:start;align-self:center;white-space:normal}
+:root .nv-notification-settings .kcms-notification-actions{justify-content:flex-start;gap:10px}
+:root .nv-delivery-header{margin:24px 0 16px;align-items:center;gap:12px}
+:root .nv-deliveries{max-height:400px;overflow:auto;margin:12px 0}
+:root .nv-deliveries table{width:100%;min-width:0!important;table-layout:auto}
+:root .nv-deliveries :is(td,th){white-space:normal;overflow-wrap:anywhere}
+:root .nv-info-panel{margin:8px 0 12px;padding:12px 14px;line-height:1.6}
+/* Owner workspaces: one purpose per page, bounded record tables. */
+:root .nv-owner-workspace{display:grid;gap:16px;padding:20px;min-width:0}
+:root .nv-owner-workspace .section-heading{margin:0;gap:12px;flex-wrap:wrap}
+:root .nv-owner-workspace :is(.owner-operations,.nv-platform-operations){border:0;margin:0;padding:0;display:grid;gap:16px;min-width:0}
+:root .nv-owner-workspace .nv-operation-groups{margin:0;padding:0}
+:root .nv-owner-workspace .nv-operation-groups>div{border:0;padding:0}
+:root .nv-tenant-picker{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;background:var(--elevated);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}
+:root .nv-tenant-picker label,.nv-record-toolbar label{display:grid;gap:7px;flex:1;min-width:min(100%,220px)}
+:root .nv-pagination{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text-muted);font-size:12px}
+:root .nv-record-toolbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+:root .nv-owner-workspace .nv-control-metrics{margin:0;gap:10px}
+:root .nv-owner-workspace .kcms-bounded-list{max-width:100%;margin:0;max-height:58dvh;border:1px solid var(--border);border-radius:8px}
+:root .nv-owner-workspace .kcms-bounded-list table{min-width:0;width:100%;table-layout:auto}
+:root .nv-owner-workspace .kcms-bounded-list :is(th,td){white-space:normal;overflow-wrap:anywhere;padding:12px;text-align:left}
+:root .nv-owner-workspace .kcms-bounded-list th{background:var(--elevated)}
+:root .nv-owner-workspace .kcms-bounded-list .owner-identifier{white-space:normal;overflow-wrap:anywhere}
+:root .nv-owner-workspace .kcms-bounded-list td button{display:inline-block;margin:3px 4px 3px 0;min-height:32px;padding:7px 10px}
+:root .nv-owner-workspace form button{width:fit-content;max-width:100%}
+:root .nv-owner-workspace .nv-management-dialog{width:min(1100px,calc(100vw - 32px));max-height:calc(100dvh - 32px)}
+:root .nv-owner-workspace .nv-management-dialog .kcms-bounded-list{max-height:48dvh}
+:root .nv-streamer-details h3:not(.section-heading h3){margin:24px 0 12px;font-size:16px}
+:root .nv-detail-list{background:var(--elevated);border:1px solid var(--border);border-radius:10px;padding:8px 14px;margin-bottom:16px}
+:root .nv-detail-list .streamer-row{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--border);padding:12px 0;min-width:0}
+:root .nv-detail-list .streamer-row:last-child{border-bottom:0}
+:root .nv-detail-list .streamer-row>div{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+:root .nv-detail-list .streamer-row small{display:block;color:var(--text-muted);line-height:1.5}
+/* Layout polish without changing data or business rules. */
+:root .kcms-page-overview.kcms-mode-streamer .stat-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+:root .kcms-gw-stage-actions .action-button{flex:0 1 auto;min-width:100px}
+:root .kcms-gw-draw-count{gap:8px}
+:root .nv-participant{padding:14px;gap:9px}
+:root .kcms-gw-active .detail-grid{gap:10px}
+:root .kcms-command-workspace .form-grid{gap:12px 16px}
+:root :is(.b12-history,.kcms-command-library) .table-actions{gap:10px}
+:root .kcms-audit-controls{align-items:end;gap:14px;flex-wrap:wrap}
+:root .kcms-audit-controls .nv-inline-switch{grid-column:1/-1}
+:root .kcms-page-settings .content-card :is(p,small){line-height:1.55}
+:root .content-card .form-grid+.table-actions{margin-top:16px}
+:root .content-card :is(input[type=file]){padding:10px!important;min-height:46px}
+/* Entrance motion keyed by mounted components; no repeated animation on ordinary refresh. */
+@keyframes nv-r3-enter{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+:root :is(.nv-owner-workspace,.nv-slot-panel,.nv-participant,.nv-winner-reveal,.nv-notification-group){animation:nv-r3-enter 400ms var(--ease-out) both}
+:root .stat-grid>.stat-card{animation:nv-r3-enter 400ms var(--ease-out) both;transition:background-color 220ms,border-color 220ms,transform 220ms}
+:root .stat-grid>.stat-card:nth-child(2){animation-delay:85ms}:root .stat-grid>.stat-card:nth-child(3){animation-delay:170ms}:root .stat-grid>.stat-card:nth-child(4){animation-delay:255ms}:root .stat-grid>.stat-card:nth-child(5){animation-delay:340ms}
+:root .stat-card:hover{border-color:var(--scroll-hover);transform:translateY(-2px)}
+:root .nav-item{transition:background-color 250ms var(--ease-out),color 250ms var(--ease-out),border-color 250ms var(--ease-out)}
+:root button{transition:background-color 220ms,border-color 220ms,color 220ms,transform 180ms var(--ease-out)}
+:root input[role=switch]::before,:root button[role=switch]::before{transition:transform 300ms var(--ease-out),background-color 220ms}
+:root .nv-dialog[open]{animation:nv-r3-enter 350ms var(--ease-out) both}
+:root .nv-dialog.nv-closing[open]{animation:nv-exit 250ms ease-in both}
+:root details[open]>summary~*{animation:nv-r3-enter 300ms var(--ease-out) both}
+@media(max-width:650px){:root .nv-notify-fields,:root .main-content .nv-purchase-filters{grid-template-columns:minmax(0,1fr)}:root .nv-owner-workspace{padding:12px;gap:12px}:root .nv-owner-workspace .kcms-bounded-list table{min-width:450px}:root .nv-guess-table tbody td{height:74px}:root .nv-guess-table .nv-guess-editor{flex-direction:column;align-items:flex-start}:root .nv-guess-table .nv-guess-editor button{min-height:28px;padding:5px 7px!important}:root .nv-nav-group-item .sidebar-label{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:0ms!important;scroll-behavior:auto!important}:root .stat-card:hover{transform:none}}
+
+/* Batch 37.1 R3.1 — scoped corrections only. */
+:root .kcms-gw-board{align-items:stretch}
+:root .kcms-gw-board > :is(.kcms-gw-active,.kcms-gw-center,.kcms-gw-right){min-width:0;margin-bottom:0}
+:root .kcms-gw-board > .kcms-gw-active{display:flex;flex-direction:column;max-height:none!important;overflow:visible;min-height:0!important}
+:root .kcms-gw-active > :not(.nv-participants){flex-shrink:0}
+:root .kcms-gw-active > .nv-participants{height:auto;flex:1 1 240px;min-height:120px;max-height:340px;overflow:auto;align-content:start}
+:root .kcms-gw-active > .nv-gw-footer{margin-top:auto;padding-top:16px;flex:0 0 auto;flex-wrap:wrap}
+:root .kcms-gw-center > .kcms-gw-stage{flex:0 0 auto}
+:root .kcms-gw-center > .kcms-chat-widget{display:flex;flex:1 0 395px;min-height:395px}
+:root .kcms-gw-center .kcms-chat-window{height:auto;flex:1 1 auto;min-height:395px;margin:0}
+:root .kcms-gw-right > .kcms-gw-claims{margin:0;box-sizing:border-box;overflow:auto;min-height:0}
+@media(min-width:1251px){
+  :root .kcms-gw-board > .kcms-gw-right{align-self:stretch;min-height:0}
+  :root .kcms-gw-right > .kcms-gw-claims{flex:1 1 0;contain:size;max-height:none!important}
+}
+@media(max-width:810px){
+  :root .kcms-gw-active > .nv-participants{flex:0 1 240px}
+  :root .kcms-gw-active > .nv-gw-footer{margin-top:12px}
+}
+:root .kcms-points-studio .nv-points-editor{margin-top:20px!important;box-sizing:border-box;border:1px solid var(--border);padding:20px;border-radius:var(--radius)}
+:root .kcms-points-studio .nv-reward-switch{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:12px;margin:16px 0;min-height:30px;width:fit-content;max-width:100%}
+:root .kcms-points-studio .nv-reward-switch input[role=switch]{flex:0 0 42px!important;width:42px!important;min-width:42px!important;max-width:42px!important;height:24px!important;min-height:24px!important;max-height:24px!important;box-sizing:border-box;margin:0!important;padding:0!important;align-self:center}
+:root .nv-fixed-settings-nav .nv-tabs{margin:0}
+:root .kcms-command-stats > div > strong{font-size:24px}
+:root .kcms-command-stats > div > strong :is(.nv-number,.nv-number-visual,.nv-digit-window,.nv-digit-strip,.nv-digit-line){font-size:inherit!important;color:inherit!important}
+
+/* R3.2: the reel keyframe moves exactly 40 border-box rows of 63px. */
+:root .kcms-gw-spinning-name{box-sizing:border-box;height:63px;min-height:63px;max-height:63px}
+:root .kcms-gw-reel-line.result{display:block;text-align:center;overflow-y:auto}
+
+/* R3.3: JS-measured server-result landing; the legacy fixed keyframe is disabled. */
+:root .kcms-gw-reel-window.is-rolling .kcms-gw-verified-track {
+  position:absolute; top:50%; left:0; right:0; margin:0; padding:0; border:0;
+  display:block; gap:0; animation:none !important; will-change:transform;
+}
+:root .kcms-gw-verified-track > .kcms-gw-spinning-name {
+  box-sizing:border-box; height:63px; min-height:63px; max-height:63px; margin:0;
+}
+:root .kcms-gw-verified-track[data-reel-phase="settled"] > [data-reel-landing="true"] {
+  color:var(--volt); font-weight:800;
+}
+:root .kcms-gw-stage-subtitle small { white-space:nowrap; color:var(--text-muted, #999999); font-size:inherit; }
+
+/* Batch 39 R2: giveaway-only alignment and compact claim cards. */
+:root .kcms-gw-start .form-grid input{max-width:none!important}
+:root .kcms-gw-active .nv-gw-entrants-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+:root .kcms-gw-claims .nv-claim-card{margin:0 0 10px;padding:12px;min-width:0;display:grid;gap:10px}
+:root .nv-claim-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+:root .nv-claim-heading>div{min-width:0;overflow-wrap:anywhere}
+:root .nv-claim-heading h3{margin:0;font-size:14px;line-height:1.4}
+:root .nv-claim-heading h3 small{white-space:nowrap;font-size:11px}
+:root .nv-claim-heading p{margin:3px 0 0;color:var(--muted)}
+:root .nv-claim-countdown{flex-shrink:0;font-variant-numeric:tabular-nums;color:#E8BE73}
+:root .nv-claim-dismiss{flex:0 0 28px;width:28px;height:28px;min-height:28px!important;padding:0!important;font-size:20px!important;line-height:1;display:grid;place-items:center}
+:root .nv-claim-rainbet{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px}
+:root .nv-claim-rainbet span{min-width:0;overflow-wrap:anywhere}
+:root .nv-claim-rainbet button{flex-shrink:0;padding:6px 9px!important;font-size:12px}
+:root .nv-claim-actions{display:flex;gap:8px;flex-wrap:wrap}
+:root .nv-claim-actions button{width:100%;padding:8px!important;font-size:12px}
+:root .nv-claim-payout{display:grid;grid-template-columns:minmax(0,1fr) minmax(70px,.75fr);gap:8px;align-items:end}
+:root .nv-claim-payout label{min-width:0;display:grid;gap:5px;font-size:12px}
+:root .nv-claim-payout input,:root .nv-claim-payout select{width:100%;min-width:0;box-sizing:border-box}
+:root .nv-claim-payout>button{grid-column:1/-1;width:100%}
+:root .nv-gw-history-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+:root .nv-gw-history-heading h3{margin:0}
+:root .kcms-gw-history .table-actions{margin-top:12px;gap:10px;flex-wrap:wrap}
+@media(min-width:811px) and (max-width:1250px){:root .kcms-gw-board>.kcms-gw-right{display:flex;flex-direction:column}}
+
+/* Batch 39 R3: scoped participant density and audit switch geometry. */
+:root .kcms-gw-active .nv-gw-entrants-heading{flex-wrap:nowrap;align-items:center;gap:8px}
+:root .kcms-gw-active .nv-gw-entrants-heading>div{min-width:0}
+:root .kcms-gw-active .nv-gw-entrants-heading h3{margin:0}
+:root .kcms-gw-active .nv-gw-entry-state{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap}
+:root .kcms-gw-active :is(.nv-gw-quiet-button,.nv-gw-icon-button){display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;background:var(--elevated)!important;color:var(--text-secondary)!important;border:1px solid var(--border)!important;border-radius:7px;font-weight:550;cursor:pointer}
+:root .kcms-gw-active .nv-gw-quiet-button{width:auto;min-width:0;min-height:30px;padding:5px 8px;font-size:12px;white-space:nowrap}
+:root .kcms-gw-active :is(.nv-gw-quiet-button,.nv-gw-icon-button):hover:not(:disabled){background:var(--hover)!important;color:var(--text)!important;border-color:var(--text-muted)!important}
+:root .kcms-gw-active .nv-participants{gap:5px}
+:root .kcms-gw-active .nv-participant{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;align-items:center;gap:5px;padding:6px 7px;min-width:0;min-height:38px}
+:root .kcms-gw-active .nv-participant :is(.nv-participant-kick,.nv-participant-rainbet){display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;margin:0;line-height:1.4}
+:root .kcms-gw-active .nv-participant-actions{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+:root .kcms-gw-active .nv-gw-icon-button{width:26px;min-width:26px;height:26px;min-height:26px;padding:0!important}
+:root .kcms-gw-active .nv-gw-remove{color:var(--error)!important}
+:root .kcms-audit-controls label.nv-inline-switch{flex:0 0 100%;width:100%;flex-direction:row;flex-wrap:nowrap;align-items:center!important;justify-content:flex-start!important}
+:root .kcms-audit-controls label.nv-inline-switch input[role=switch]{box-sizing:border-box;flex:0 0 42px!important;width:42px!important;min-width:42px!important;max-width:42px!important;height:24px!important;min-height:24px!important;max-height:24px!important;align-self:center;border-radius:30px!important;padding:0!important;margin:0!important}
+:root .kcms-audit-controls label.nv-inline-switch span{line-height:1.4;min-width:0}

@@ -1,3 +1,4 @@
+import MessagePreview from "./MessagePreview";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import HuntPredictionsPanel from "./HuntPredictionsPanel";
@@ -26,7 +27,7 @@ export function PredictionChannelSettings(){
     <div className="kcms-notification-form"><label>Prediction channel {channels.length>0?<select value={channel} onChange={e=>setChannel(e.target.value)}><option value="">Select a channel</option>{channel&&!channels.some(x=>x.id===channel)&&<option value={channel}>Saved channel (unavailable)</option>}{channels.map(x=><option key={x.id} value={x.id}>#{x.name}</option>)}</select>:<input value={channel} onChange={e=>setChannel(e.target.value)} placeholder="Discord channel ID" />}</label>
     <ActiveNotificationMessage saved={savedTemplate} fallback={PREDICTION_DEFAULT} note="Highest X includes the x suffix; unusually long messages may fall back to the original summary." />
     <label>Winner announcement (empty = default)<textarea rows={4} maxLength={1200} value={template} onChange={e=>setTemplate(e.target.value)}/><small>{"{hunt}, {balance}, {highest_x}, {balance_winners}, {highest_x_winners}"}</small></label>
-    <div className="kcms-notification-actions"><button type="button" className="secondary-button kcms-notification-restore" disabled={busy} onClick={()=>{setTemplate("");setNotice("Default selected. Save Prediction Settings to apply.");}}>Restore default</button><button className="action-button" disabled={busy||!/^[0-9]{17,20}$/.test(channel)} onClick={()=>void save()}>Save Prediction Settings</button></div></div>{notice&&<p role="status">{notice}</p>}</section>;
+    <MessagePreview message={template} fallback={PREDICTION_DEFAULT}/><div className="kcms-notification-actions"><button type="button" className="secondary-button kcms-notification-restore" disabled={busy} onClick={()=>{setTemplate("");setNotice("Default selected. Save Prediction Settings to apply.");}}>Restore default</button><button className="action-button nv-compact-save" disabled={busy||!/^[0-9]{17,20}$/.test(channel)} onClick={()=>void save()}>Save Prediction Settings</button></div></div>{notice&&<p role="status">{notice}</p>}</section>;
 }
 
 export default function HuntPredictionsPage(){
@@ -38,7 +39,7 @@ export default function HuntPredictionsPage(){
   useEffect(()=>{void load();},[]);
   const hunt=hunts.find(h=>String(h.id)===selected);
   return <div className="b12-page"><div className="welcome kcms-compact-welcome"><div className="eyebrow">COMMUNITY / DISCORD GAMES</div><h2>Discord Predictions</h2></div>
-    <section className="content-card"><div className="section-heading"><div><h3>Choose a hunt</h3></div><button className="secondary-button" onClick={()=>void load()} disabled={loading}>Refresh hunts</button></div>
+    <section className="content-card"><div className="section-heading"><div><h3>Choose a hunt</h3></div><button className="nv-neutral-button" onClick={()=>void load()} disabled={loading}>Refresh hunts</button></div>
       <div className="b12-create-fields"><label>Bonus Hunt<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select a hunt</option>{hunts.map(h=><option key={h.id} value={String(h.id)}>{h.title} ({h.status})</option>)}</select></label></div>{notice&&<p role="alert">{notice}</p>}</section>
     {hunt&&<HuntPredictionsPanel key={hunt.id} huntId={hunt.id} huntTitle={hunt.title}/>}
   </div>;

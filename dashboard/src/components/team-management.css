@@ -4,12 +4,12 @@
 .kcms-team-page .section-heading button { display:inline-flex; align-items:center; gap:6px; }
 .kcms-team-form { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:16px 0; }
 .kcms-team-form label { display:flex; flex-direction:column; gap:7px; font-size:13px; font-weight:600; }
-.kcms-team-form input, .kcms-team-form select { box-sizing:border-box; width:100%; min-width:0; padding:11px 12px; border:1px solid var(--border,rgba(120,150,160,.35)); border-radius:9px; color:inherit; background:var(--card-bg,rgba(120,150,160,.08)); font:inherit; }
-.kcms-team-form select option { color:#111; }
+.kcms-team-form input, .kcms-team-form select { box-sizing:border-box; width:100%; min-width:0; padding:11px 12px; border:1px solid var(--border,var(--border)); border-radius:9px; color:inherit; background:var(--card-bg,var(--input)); font:inherit; }
+.kcms-team-form select option { color:var(--button-ink); }
 .kcms-team-page .streamer-table button { white-space:nowrap; }
 .kcms-team-roles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:12px; }
-.kcms-team-roles>div { padding:15px; border-radius:12px; border:1px solid rgba(100,150,170,.25); background:rgba(100,170,185,.05); }
+.kcms-team-roles>div { padding:15px; border-radius:12px; border:1px solid var(--border); background:var(--elevated); }
 .kcms-team-roles p { margin:7px 0 0; font-size:13px; line-height:1.5; }
 .kcms-team-footnote { opacity:.78; font-size:12px; margin-top:12px; }
-.kcms-team-notice { padding:10px 14px; border-radius:9px; background:rgba(30,170,130,.12); border:1px solid rgba(30,170,130,.32); }
+.kcms-team-notice { padding:10px 14px; border-radius:9px; background:var(--elevated); border:1px solid var(--border); }
 @media(max-width:900px) { .kcms-team-form,.kcms-team-roles { grid-template-columns:1fr; } }

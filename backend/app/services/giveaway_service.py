@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+from backend.app.services import giveaway_engine
 from datetime import datetime, timezone
 
 from backend.app.models.giveaway import Giveaway
@@ -46,25 +47,48 @@ def update_giveaway_control(db, streamer_id: int, giveaway_id: int, *, paused=No
     db.flush()
     return control
 
-def configure_giveaway(db, streamer_id: int, keyword: str):
+def active_queue(db, streamer_id):
+    return db.query(Giveaway).filter_by(streamer_id=streamer_id, is_active=True).order_by(Giveaway.id.desc()).populate_existing().first()
+
+
+def configure_giveaway(db, streamer_id: int, keyword: str, *, commit=True):
     keyword = keyword.strip()
-    if not keyword:
+    if not normalize_giveaway_keyword(keyword):
         raise ValueError("Giveaway keyword cannot be empty.")
-
-    db.query(Giveaway).filter(
-        Giveaway.streamer_id == streamer_id,
-        Giveaway.is_active.is_(True),
-    ).update({"is_active": False}, synchronize_session=False)
-
-    giveaway = Giveaway(
-        streamer_id=streamer_id,
-        keyword=keyword,
-        is_active=True,
-    )
-    db.add(giveaway)
-    db.commit()
+    if giveaway_engine.lock_streamer(db, streamer_id) is None:
+        raise ValueError("Streamer not found.")
+    giveaway = active_queue(db, streamer_id)
+    if giveaway is None:
+        giveaway = Giveaway(streamer_id=streamer_id, keyword=keyword, is_active=True)
+        db.add(giveaway)
+        db.flush()
+        giveaway_engine.pin(db, streamer_id, giveaway.id)
+    else:
+        giveaway.keyword = keyword
+    db.flush()
+    if commit:
+        db.commit()
     db.refresh(giveaway)
     return giveaway
+
+
+def clear_queue(db, streamer_id, giveaway_id):
+    """New internal cycle, preserving historic entries, draws, and outstanding claims."""
+    if giveaway_engine.lock_streamer(db, streamer_id) is None:
+        raise ValueError("Streamer not found.")
+    old = active_queue(db, streamer_id)
+    if old is None or old.id != giveaway_id:
+        raise ValueError("Active queue changed; refresh and try again.")
+    removed = db.query(GiveawayEntry).filter_by(streamer_id=streamer_id, giveaway_id=old.id).count()
+    control = giveaway_control(db, streamer_id, old.id)
+    old.is_active = False
+    old.ended_at = datetime.now(timezone.utc)
+    fresh = Giveaway(streamer_id=streamer_id, keyword=old.keyword, is_active=True)
+    db.add(fresh)
+    db.flush()
+    update_giveaway_control(db, streamer_id, fresh.id, paused=control["paused"], excluded_ids=[])
+    giveaway_engine.pin(db, streamer_id, fresh.id)
+    return fresh, removed
 
 
 def enter_giveaway(db, streamer_id: int, kick_username: str, message: str, kick_message_id: str = None):
@@ -79,13 +103,22 @@ def enter_giveaway(db, streamer_id: int, kick_username: str, message: str, kick_
     if normalize_giveaway_keyword(message) != normalize_giveaway_keyword(giveaway.keyword):
         return None
 
+    if giveaway_engine.lock_streamer(db, streamer_id) is None:
+        return None
+    # A queue clear or keyword change may have raced the first read.
+    giveaway = active_queue(db, streamer_id)
+    if giveaway is None or normalize_giveaway_keyword(message) != normalize_giveaway_keyword(giveaway.keyword):
+        return None
+    db.refresh(giveaway)
+    if not giveaway.is_active or normalize_giveaway_keyword(message) != normalize_giveaway_keyword(giveaway.keyword):
+        return None
     control = giveaway_control(db, streamer_id, giveaway.id)
     if control["paused"]:
         return "This giveaway is currently paused."
 
     user = db.query(User).filter(
         User.streamer_id == streamer_id,
-        User.kick_username.ilike(kick_username),
+        User.kick_username.ilike(kick_username.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"), escape="\\"),
         User.status == "approved",
     ).first()
 
@@ -103,6 +136,8 @@ def enter_giveaway(db, streamer_id: int, kick_username: str, message: str, kick_
     if existing:
         return "You are already entered in this giveaway."
 
+    if kick_message_id and db.query(GiveawayEntry.id).filter_by(streamer_id=streamer_id,kick_message_id=kick_message_id).first():
+        return None
     entry = GiveawayEntry(
         giveaway_id=giveaway.id,
         streamer_id=streamer_id,
@@ -115,9 +150,11 @@ def enter_giveaway(db, streamer_id: int, kick_username: str, message: str, kick_
     return "Your giveaway entry has been accepted!"
 
 
-def draw_giveaway_winner(db, streamer_id: int, giveaway_id: int, winner_count: int = 1, reroll: bool = False):
-    if not (1 <= winner_count <= 25):
-        raise ValueError("Winner count must be between 1 and 25.")
+def draw_giveaway_winner(db, streamer_id: int, giveaway_id: int, winner_count: int = 1, reroll: bool = False, *, commit: bool = True):
+    if winner_count != 1:
+        raise ValueError("Exactly one winner is permitted per new draw.")
+    if giveaway_engine.lock_streamer(db, streamer_id) is None:
+        raise ValueError("Streamer not found.")
 
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id,
@@ -170,21 +207,25 @@ def draw_giveaway_winner(db, streamer_id: int, giveaway_id: int, winner_count: i
         raise ValueError(f"Only {len(eligible)} eligible participants remain; requested {winner_count} winners.")
 
     # secrets.SystemRandom.sample chooses unique winners without replacement.
-    winners = secrets.SystemRandom().sample(eligible, winner_count)
+    algorithm = giveaway_engine.pinned(db, streamer_id, giveaway_id)
+    winners, transcript = giveaway_engine.select_with_transcript(eligible, winner_count, algorithm)
     snapshot_json = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
     snapshot_hash = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
     draw = GiveawayDraw(
         streamer_id=streamer_id, giveaway_id=giveaway_id, winners=winners,
         entry_count=len(snapshot), entry_snapshot=snapshot,
         snapshot_hash=snapshot_hash,
-        draw_method="secrets_reroll" if reroll else "secrets_multiple",
+        draw_method=algorithm + ("_reroll" if reroll else "_draw"),
+        notes=json.dumps(transcript,sort_keys=True) if transcript else None,
     )
     giveaway.winner_user_id = winners[0]["user_id"]
     giveaway.winner_rainbet_username = winners[0]["rainbet_username"]
     # Drawing winners does NOT close entry collection or the active giveaway.
-    # The streamer must explicitly end it using the End action.
+    # The streamer can clear the participant queue without clearing the keyword.
     db.add(draw)
-    db.commit()
+    db.flush()
+    if commit:
+        db.commit()
     db.refresh(draw)
     return {
         "giveaway_id": giveaway.id, "draw_id": draw.id,

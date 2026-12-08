@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, ForeignKey,
-    UniqueConstraint, Index,
+    UniqueConstraint, Index, false,
 )
 from sqlalchemy.sql import func
 
@@ -18,6 +18,7 @@ class StreamerChatSettings(Base):
     slot_command = Column(String(30), nullable=False, default="!sc")
     slot_command_enabled = Column(Boolean, nullable=False, default=True)
     cooldown_minutes = Column(Integer, nullable=False, default=60, server_default="60")
+    prevent_duplicate_slots = Column(Boolean, nullable=False, default=False, server_default=false())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(),
                         onupdate=func.now(), nullable=False)
 

@@ -43,6 +43,7 @@ class ShopItem(Base):
     purchase_command = Column(String(50), nullable=True)
 
     per_user_limit = Column(Integer, nullable=True)
+    per_user_limit_period = Column(String(12), nullable=False, default="lifetime", server_default="lifetime")
     global_purchase_limit = Column(Integer, nullable=True)
 
     options = Column(JSON, nullable=True)
@@ -61,6 +62,7 @@ class ShopItem(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("per_user_limit_period IN ('lifetime', 'daily', 'weekly', 'monthly')", name="ck_shop_item_user_limit_period"),
         CheckConstraint(
             "price >= 0",
             name="ck_shop_item_price_nonnegative",

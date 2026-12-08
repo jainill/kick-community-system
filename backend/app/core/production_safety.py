@@ -39,6 +39,11 @@ def validate_production_settings(settings):
                     errors.append(name + " must be a public HTTPS URL")
             except ValueError:
                 errors.append(name + " must be a valid HTTPS URL")
+    if getattr(settings, "OWNER_LOGIN_IP_ENABLED", False):
+        try:
+            Fernet(settings.OWNER_LOGIN_IP_KEY.get_secret_value().encode())
+        except (ValueError, TypeError, AttributeError):
+            errors.append("OWNER_LOGIN_IP_KEY must be a valid separate Fernet key")
     if errors:
         raise RuntimeError("Production configuration rejected: " + "; ".join(errors))
 
@@ -50,6 +55,9 @@ def production_request_allowed(method, path, origin, allowed_origins):
     if path == "/users/register" and method == "POST":
         return False
     if method in {"GET", "HEAD", "OPTIONS"}:
+        return True
+    if method == "POST" and path == "/community-registration/complete":
+        # Registration handler independently requires its configured HTTPS origin and verified session.
         return True
     if method == "POST" and path == "/webhooks/kick":
         # Existing cryptographic signature and replay verification still runs.

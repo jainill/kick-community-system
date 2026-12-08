@@ -224,6 +224,7 @@ async def pending_users(interaction: discord.Interaction):
                     .filter(
                         User.streamer_id == streamer.id,
                         User.id != user.id,
+                        User.status != "deleted",
                         User.kick_username.ilike(user.kick_username)
                     )
                     .first()
@@ -235,6 +236,7 @@ async def pending_users(interaction: discord.Interaction):
                     .filter(
                         User.streamer_id == streamer.id,
                         User.id != user.id,
+                        User.status != "deleted",
                         User.rainbet_username.ilike(
                             user.rainbet_username
                         )
@@ -314,8 +316,9 @@ async def approve_user(
 
         user = db.query(User).filter(
             User.id == user_id,
-            User.streamer_id == streamer.id
-        ).first()
+            User.streamer_id == streamer.id,
+            User.status != "deleted",
+        ).with_for_update().first()
 
         if not user:
             await interaction.response.send_message(
@@ -392,8 +395,9 @@ async def reject_user(
 
         user = db.query(User).filter(
             User.id == user_id,
-            User.streamer_id == streamer.id
-        ).first()
+            User.streamer_id == streamer.id,
+            User.status != "deleted",
+        ).with_for_update().first()
 
         if not user:
             await interaction.response.send_message(
@@ -549,7 +553,8 @@ async def search_user(
             return
 
         query = db.query(User).filter(
-            User.streamer_id == streamer.id
+            User.streamer_id == streamer.id,
+            User.status != "deleted",
         )
 
         if discord_id and kick_username:
@@ -747,8 +752,9 @@ async def set_user_role(
 
         user = db.query(User).filter(
             User.id == user_id,
-            User.streamer_id == streamer.id
-        ).first()
+            User.streamer_id == streamer.id,
+            User.status != "deleted",
+        ).with_for_update().first()
 
         if not user:
             await interaction.response.send_message(

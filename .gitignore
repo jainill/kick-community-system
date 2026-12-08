@@ -65,3 +65,12 @@ kcms_giveaway_ui_inspection.txt
 /.env.production
 /backups/
 /_batch*/
+
+# Release backup and installer safety
+/_obs*/
+*.tar.gz
+*.dump
+*.pfx
+*.p12
+/Private_Config/
+/KCMS_Release_Backups/

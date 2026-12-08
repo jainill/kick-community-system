@@ -63,12 +63,12 @@ export default function SlotCallNotificationSettings() {
   return <div className="content-card">
     <div className="section-heading"><div>
       <h3>Discord Slot Call Announcements</h3>
-      <p>Select where new slot requests are announced. Picking, confirming, and completing slots do not create another announcement.</p>
+      <p className="nv-info-panel">Select where new slot requests are announced. Picking, confirming, and completing slots do not create another announcement.</p>
     </div></div>
     {loading && <p>Loading slot notification settings...</p>}
     {error && <p className="error-message" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {settings && <div className="form-grid">
+    {settings && <div className="nv-slot-notifications nv-form-stack"><div className="nv-notify-fields">
       <label>Notification channel
         <select value={settings.discord_channel_id || ""}
           onChange={e => setSettings({ ...settings, discord_channel_id: e.target.value })}>
@@ -84,9 +84,9 @@ export default function SlotCallNotificationSettings() {
           <option value="disabled">Disabled</option><option value="enabled">Enabled</option>
         </select>
       </label>
-      <ActiveNotificationMessage saved={settings.discord_message_template} note="Edit this template in Slot Queue settings. Existing slot-call message rules are unchanged." />
+      </div><ActiveNotificationMessage saved={settings.discord_message_template} note="Edit this template in Slot Queue settings. Existing slot-call message rules are unchanged." />
       {channelError && <p className="error-message">{channelError}</p>}
-      <div><button type="button" className="action-button" disabled={busy || !settings || (settings.discord_notification_enabled && !settings.discord_channel_id)} onClick={() => void save()}>{busy ? "Saving..." : "Save Slot Notification Channel"}</button></div>
+      <div className="nv-notify-actions"><button type="button" className="action-button nv-compact-save" disabled={busy || !settings || (settings.discord_notification_enabled && !settings.discord_channel_id)} onClick={() => void save()}>{busy ? "Saving..." : "Save Slot Notification Channel"}</button></div>
     </div>}
   </div>;
 }

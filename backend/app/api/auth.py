@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import get_settings
 from backend.app.database.dependencies import get_db
 from backend.app.models.dashboard_account import DashboardAccount
-from backend.app.api.staff_permissions import resolved_permissions
+from backend.app.services.service_policy import effective_permissions, enforce_dashboard_policy
 from backend.app.models.streamer import Streamer
 from backend.app.api.auth_dependencies import get_current_dashboard_user
 from backend.app.services.password_service import verify_password
+from backend.app.services.owner_security import record_login
 from backend.app.services.dashboard_session_service import (
     create_dashboard_session,
     revoke_dashboard_session,
@@ -42,6 +43,7 @@ def set_dashboard_cookie(response: Response, token: str):
 @router.post("/login")
 def dashboard_login(
     payload: DashboardLoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
@@ -58,6 +60,7 @@ def dashboard_login(
     )
 
     if not streamer:
+        record_login(db, request, "streamer", False)
         raise HTTPException(
             status_code=401,
             detail="Invalid streamer or login credentials.",
@@ -70,6 +73,7 @@ def dashboard_login(
             DashboardAccount.username == username,
             DashboardAccount.is_active.is_(True),
         )
+        .with_for_update()
         .first()
     )
 
@@ -77,17 +81,20 @@ def dashboard_login(
         payload.password,
         account.password_hash if account else None,
     ):
+        record_login(db, request, "streamer", False, streamer.id, account.id if account else None)
         raise HTTPException(
             status_code=401,
             detail="Invalid streamer or login credentials.",
         )
 
+    enforce_dashboard_policy(db, streamer.id, "/auth/login")
     session_token, _ = create_dashboard_session(
         db=db,
         dashboard_account_id=account.id,
         streamer_id=streamer.id,
     )
 
+    record_login(db, request, "streamer", True, streamer.id, account.id)
     set_dashboard_cookie(response, session_token)
 
     return {
@@ -97,7 +104,7 @@ def dashboard_login(
             "id": account.id,
             "username": account.username,
             "role": account.role,
-            "tab_permissions": resolved_permissions(account),
+            "tab_permissions": effective_permissions(db, account),
         },
         "streamer": {
             "id": streamer.id,
@@ -157,7 +164,7 @@ def dashboard_me(
             "id": current_account.id,
             "username": current_account.username,
             "role": current_account.role,
-            "tab_permissions": resolved_permissions(current_account),
+            "tab_permissions": effective_permissions(db, current_account),
         },
         "streamer": {
             "id": streamer.id,
@@ -165,3 +172,10 @@ def dashboard_me(
             "slug": streamer.slug,
         },
     }
+
+
+@router.get("/notice")
+def current_notice(response: Response, account: DashboardAccount = Depends(get_current_dashboard_user), db: Session = Depends(get_db)):
+    from backend.app.services.platform_operations import active_notice
+    response.headers["Cache-Control"] = "no-store"
+    return {"notice": active_notice(db, account.streamer_id)}

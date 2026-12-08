@@ -116,7 +116,7 @@ class RewardTests(unittest.TestCase):
         with timed_stage('economy_rewards'): pass
         root=Path(__file__).resolve().parents[2]
         source=(root/'backend/app/api/kick_webhooks.py').read_text(encoding='utf-8-sig')
-        self.assertLess(source.index('platform_bot and'),source.index('if award_chat('))
+        self.assertLess(source.index('platform_bot and'),source.index('awards = award_chat('))
         self.assertLess(source.index('if not claim_chat_event('),source.index('await process_chat_message('))
         self.assertIn('savepoint.rollback()',source)
     def test_postgres_sql(self):

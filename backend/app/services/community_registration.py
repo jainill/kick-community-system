@@ -1,0 +1,142 @@
+"""Identity-bound short-lived sessions. No browser fingerprint or cross-account profiling."""
+import hashlib
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+from sqlalchemy import func
+from backend.app.models.community_registration import CommunityRegistrationSession, CommunityRegistrationEvent
+from backend.app.models.streamer import Streamer
+from backend.app.models.user import User
+from backend.app.schemas.user import UserRegistration
+from backend.app.services.owner_security import cutoff
+from ipaddress import ip_address
+from cryptography.fernet import Fernet, InvalidToken
+
+PREFIX = '/community-registration'
+COOKIE = 'kcms_registration'
+TTL = timedelta(minutes=15)
+
+class RegistrationError(Exception):
+    pass
+
+class RegistrationAccessLogFilter(logging.Filter):
+    """Uvicorn access-log path is the third argument. Never emit OAuth query secrets."""
+    def filter(self, record):
+        args=record.args
+        if isinstance(args,tuple) and len(args)>=3 and isinstance(args[2],str) and args[2].split('?',1)[0].startswith(PREFIX+'/'):
+            record.args=(*args[:2],args[2].split('?',1)[0],*args[3:])
+        return True
+
+def now():
+    return datetime.now(timezone.utc)
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def oauth_state(token):
+    return digest('oauth-state:'+token)
+
+def security_cipher(settings):
+    if not settings.COMMUNITY_REGISTRATION_IP_ENABLED or not settings.COMMUNITY_REGISTRATION_IP_KEY:
+        return None
+    return Fernet(settings.COMMUNITY_REGISTRATION_IP_KEY.get_secret_value().encode())
+
+def encrypt_ip(request,settings):
+    cipher=security_cipher(settings)
+    if cipher is None or not request.client: return None
+    try:
+        ip=ip_address(request.client.host)
+        # Ignore private, loopback and reserved addresses; never trust caller-supplied headers.
+        return cipher.encrypt(str(ip).encode()).decode() if ip.is_global else None
+    except ValueError: return None
+
+def reveal_registration_ip(value,settings):
+    try:
+        cipher=security_cipher(settings)
+        return cipher.decrypt(value.encode()).decode() if value and cipher else None
+    except (ValueError,TypeError,InvalidToken): return None
+
+def cleanup(db):
+    db.query(CommunityRegistrationSession).filter(CommunityRegistrationSession.expires_at<now()-timedelta(hours=1)).delete(synchronize_session=False)
+    db.query(CommunityRegistrationEvent).filter(CommunityRegistrationEvent.created_at<cutoff()).delete(synchronize_session=False)
+    db.commit()
+
+def public_origin(settings):
+    raw = (settings.COMMUNITY_REGISTRATION_ORIGIN or '').rstrip('/')
+    p = urlsplit(raw)
+    if p.scheme != 'https' or not p.hostname or p.username or p.password or p.path or p.query or p.fragment or any(c.isspace() for c in raw):
+        raise RegistrationError('Registration requires a configured HTTPS origin.')
+    if not settings.DISCORD_CLIENT_ID or not settings.DISCORD_CLIENT_SECRET or not settings.get_discord_bot_token():
+        raise RegistrationError('Discord registration authorization is not configured.')
+    if settings.COMMUNITY_REGISTRATION_IP_ENABLED:
+        try:
+            if security_cipher(settings) is None: raise ValueError()
+        except (ValueError,TypeError): raise RegistrationError('Registration security encryption is not configured.')
+    return raw
+
+def existing(db, streamer_id, discord_id):
+    return db.query(User).filter_by(streamer_id=streamer_id, discord_id=discord_id).first()
+
+def issue(db, guild_id, discord_id, settings):
+    origin = public_origin(settings)
+    row = db.query(Streamer).filter_by(discord_guild_id=str(guild_id), is_active=True).with_for_update().first()
+    if row is None: raise RegistrationError('This community is not available.')
+    if existing(db,row.id,str(discord_id)): raise RegistrationError('Your Discord account is already registered in this community.')
+    t = now()
+    db.query(CommunityRegistrationSession).filter(CommunityRegistrationSession.expires_at < t-timedelta(hours=1)).delete(synchronize_session=False)
+    count = db.query(CommunityRegistrationSession).filter_by(streamer_id=row.id,discord_id=str(discord_id)).filter(CommunityRegistrationSession.created_at >= t-timedelta(minutes=15)).count()
+    if count >= 5: raise RegistrationError('Too many registration attempts. Please try again in 15 minutes.')
+    token = secrets.token_urlsafe(32)
+    db.add(CommunityRegistrationSession(streamer_id=row.id,guild_id=str(guild_id),discord_id=str(discord_id),token_hash=digest(token),stage='issued',created_at=t,expires_at=t+TTL))
+    db.commit()
+    return origin+PREFIX+'/start?ticket='+token
+
+def reject_archived_ticket(db, row):
+    if db.query(User.id).filter(User.streamer_id == row.streamer_id,
+        User.archived_discord_id == row.discord_id, User.archived_at >= row.created_at).first():
+        raise RegistrationError('Registration session is no longer valid. Start again in Discord.')
+
+
+def session(db, token, stage):
+    if not token or len(token)>128: raise RegistrationError('Registration session is missing or expired. Start again in Discord.')
+    row=db.query(CommunityRegistrationSession).filter_by(token_hash=digest(token),stage=stage).filter(CommunityRegistrationSession.expires_at>now()).with_for_update().first()
+    if row is None: raise RegistrationError('Registration session is missing or expired. Start again in Discord.')
+    reject_archived_ticket(db, row)
+    return row
+
+def rotate(row,stage):
+    token=secrets.token_urlsafe(32); row.token_hash=digest(token); row.stage=stage
+    return token
+
+def verify_identity(row, discord_id):
+    if row.discord_id != discord_id: raise RegistrationError('Discord account mismatch. Start again using the correct account.')
+
+def record_identity_mismatch(db,token):
+    # Record a failed attempt against the originating tenant, not the unrelated account.
+    row=session(db,token,'exchanging')
+    row.stage='consumed'
+    db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,event_type='identity_mismatch',created_at=now()))
+    db.commit()
+
+def finish(db,row,kick,rainbet,request,settings,network_result="disabled"):
+    # Lock tenant to serialize duplicate username review across concurrent web registrations.
+    streamer=db.query(Streamer).filter_by(id=row.streamer_id,discord_guild_id=row.guild_id,is_active=True).with_for_update().first()
+    if streamer is None: raise RegistrationError('This community is not available.')
+    reject_archived_ticket(db, row)
+    if existing(db,row.streamer_id,row.discord_id):
+        row.stage='consumed';db.commit();return 'already'
+    data=UserRegistration(discord_id=row.discord_id,kick_username=kick,rainbet_username=rainbet)
+    duplicate= db.query(User).filter(User.streamer_id==row.streamer_id, User.status != "deleted", (func.lower(User.kick_username)==data.kick_username.lower()) | (func.lower(User.rainbet_username)==data.rainbet_username.lower())).first()
+    member=User(streamer_id=row.streamer_id,discord_id=row.discord_id,kick_username=data.kick_username,rainbet_username=data.rainbet_username,status='review' if duplicate else 'approved',role='viewer')
+    db.add(member); db.flush()
+    row.stage='consumed'
+    db.query(CommunityRegistrationEvent).filter(CommunityRegistrationEvent.created_at<cutoff()).delete(synchronize_session=False)
+    # Security logging is explicit, independently enabled and not used for approval.
+    ip=encrypt_ip(request,settings)
+    recorded_at = now()
+    db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,user_id=member.id,event_type="duplicate_details" if duplicate else "registration_completed",encrypted_ip=ip,created_at=recorded_at))
+    if network_result in ('clear','hosting','detected','uncertain','unavailable'):
+        # Network checks remain anonymous, with no extra identity/IP stored.
+        db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,event_type='vpn_check_'+network_result,created_at=recorded_at))
+    status=member.status; db.commit(); return status

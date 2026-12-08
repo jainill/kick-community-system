@@ -7,6 +7,13 @@ from backend.app.services.performance_timing import timed_stage
 KICK_CHAT_URL = "https://api.kick.com/public/v1/chat"
 
 
+class KickChatRejected(RuntimeError):
+    """Explicit HTTP rejection; preserve existing RuntimeError contract."""
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(f"KCMSChatBot message rejected by Kick (HTTP {status}).")
+
+
 async def send_kick_chat_message(
     access_token: str,
     broadcaster_user_id: int,
@@ -102,7 +109,7 @@ async def send_kcms_chat_reply(db, broadcaster_user_id: int, message: str) -> di
                     },
                 ) as response:
                     if response.status not in (200, 201):
-                        raise RuntimeError(f"KCMSChatBot message rejected by Kick (HTTP {response.status}).")
+                        raise KickChatRejected(response.status)
                     return await response.json(content_type=None)
             except aiohttp.ClientError as exc:
                 raise RuntimeError("Unable to reach Kick chat API for KCMSChatBot.") from exc

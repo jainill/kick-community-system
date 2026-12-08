@@ -1,0 +1,131 @@
+"""Public registration only through a short-lived Discord-authenticated session."""
+import secrets
+from html import escape
+from urllib.parse import urlencode, parse_qs
+import aiohttp
+from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from pydantic import ValidationError
+from backend.app.core.config import get_settings
+from backend.app.database.dependencies import get_db
+from backend.app.services.community_registration import (PREFIX, COOKIE, RegistrationError, public_origin, session, rotate, verify_identity, existing, finish, oauth_state, record_identity_mismatch)
+from backend.app.services.discord_oauth_service import get_discord_user
+from backend.app.services.registration_vpn import vpn_mode, check_connection
+from backend.app.models.community_registration import CommunityRegistrationEvent
+from backend.app.services.community_registration import now
+
+router=APIRouter(prefix=PREFIX, include_in_schema=False)
+HEADERS={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
+
+def page(message,form='',status=200):
+    # no-referrer can turn a browser form POST's Origin into null.
+    # The verified form has a clean URL; allow same-origin referrers only.
+    headers = {**HEADERS, 'Referrer-Policy': 'same-origin'} if form else HEADERS
+    return HTMLResponse(f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Community registration</title><style>body{{font:16px system-ui;background:#eef5f5;color:#153337;margin:0;padding:24px}}main{{max-width:440px;margin:5vh auto;background:white;border:1px solid #d4e4e4;border-radius:14px;padding:24px}}input,button{{display:block;width:100%;box-sizing:border-box;padding:12px;margin:8px 0 18px;border:1px solid #9ebbbb;border-radius:7px;font:inherit}}button{{background:#087d79;color:white;border:0}}small{{display:block;line-height:1.5}}</style></head><body><main><h1>Community registration</h1><p>{escape(message)}</p>{form}</main></body></html>''',status_code=status,headers=headers)
+
+def enabled():
+    s=get_settings()
+    if not s.COMMUNITY_WEB_REGISTRATION_ENABLED: raise HTTPException(404,'Web registration is disabled.')
+    try: origin=public_origin(s)
+    except RegistrationError: raise HTTPException(503,'Registration is temporarily unavailable.')
+    return s,origin
+
+def cookie(response,token):
+    response.set_cookie(COOKIE,token,max_age=900,secure=True,httponly=True,samesite='lax',path=PREFIX)
+    return response
+
+def redirect(url,token=None):
+    response=RedirectResponse(url,status_code=303,headers=HEADERS)
+    return cookie(response,token) if token else response
+
+def fail(db,exc):
+    db.rollback(); return page(str(exc),status=400)
+
+@router.get('/start')
+def start(ticket:str, db:Session=Depends(get_db)):
+    s,origin=enabled()
+    try:
+        row=session(db,ticket,'issued'); token=rotate(row,'oauth'); db.commit()
+        url='https://discord.com/oauth2/authorize?'+urlencode({'client_id':s.DISCORD_CLIENT_ID,'response_type':'code','redirect_uri':origin+PREFIX+'/callback','scope':'identify','state':oauth_state(token)})
+        return redirect(url,token)
+    except RegistrationError as exc: return fail(db,exc)
+
+async def discord_identity(s,origin,code):
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
+        async with http.post('https://discord.com/api/oauth2/token',data={'client_id':s.DISCORD_CLIENT_ID,'client_secret':s.DISCORD_CLIENT_SECRET.get_secret_value(),'grant_type':'authorization_code','code':code,'redirect_uri':origin+PREFIX+'/callback'}) as r:
+            if r.status!=200: raise RegistrationError('Discord authorization failed. Start again.')
+            data=await r.json()
+    return (await get_discord_user(data['access_token']))['id']
+
+async def membership(s,guild,discord_id):
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
+        async with http.get(f'https://discord.com/api/v10/guilds/{guild}/members/{discord_id}',headers={'Authorization':'Bot '+s.get_discord_bot_token()}) as r:
+            if r.status!=200: raise RegistrationError('Community membership could not be confirmed. Start again in Discord.')
+
+@router.get('/callback')
+async def callback(request:Request,code:str='',state:str='',db:Session=Depends(get_db)):
+    s,origin=enabled(); token=request.cookies.get(COOKIE,'')
+    if not code or not state or not token or not secrets.compare_digest(oauth_state(token),state): return page('Authorization session does not match. Start again in Discord.',status=400)
+    try:
+        # Read/consume OAuth state before network I/O, so callbacks cannot be replayed.
+        row=session(db,token,'oauth'); row.stage='exchanging'; rid=row.id; expected=row.discord_id; guild=row.guild_id; db.commit()
+        actual=await discord_identity(s,origin,code)
+        if actual!=expected:
+            record_identity_mismatch(db,token)
+            raise RegistrationError('Discord account mismatch. Start again using the correct account.')
+        await membership(s,guild,actual)
+        row=session(db,token,'exchanging'); verify_identity(row,actual)
+        if row.id!=rid: raise RegistrationError('Authorization session does not match.')
+        if existing(db,row.streamer_id,row.discord_id): row.stage='consumed';db.commit();return page('Your Discord account is already registered in this community.')
+        fresh=rotate(row,'verified');db.commit();return redirect(PREFIX+'/form',fresh)
+    except RegistrationError as exc: return fail(db,exc)
+    except Exception:
+        db.rollback();return page('Discord authorization could not be completed. Start again in Discord.',status=503)
+
+@router.get('/form')
+def form(request:Request,db:Session=Depends(get_db)):
+    s,_=enabled()
+    try:
+        session(db,request.cookies.get(COOKIE,''),'verified')
+        notice='Your Discord identity and submitted usernames are used for community registration. Registration security records are restricted to the platform owner for abuse prevention and retained for up to 30 days. '
+        if s.COMMUNITY_REGISTRATION_IP_ENABLED: notice+='Your web connection IP may be recorded in encrypted form for security. It does not determine registration approval. '
+        if vpn_mode(s) != 'disabled':
+            notice+='Your public connection IP is sent to Proxycheck.io for a registration security check. VPN, proxy or Tor results may require retrying without that connection if blocking is enabled. Contact community staff for assistance with incorrect results. '
+        notice+='No device fingerprinting or cross-account tracking is used.'
+        return page('Discord identity confirmed. Enter your account usernames.',f'<form method="post" action="{PREFIX}/complete"><label>Kick username<input name="kick" maxlength="100" required></label><label>Rainbet username<input name="rainbet" maxlength="100" required></label><small>{escape(notice)}</small><button type="submit">Complete registration</button></form>')
+    except RegistrationError as exc:return fail(db,exc)
+
+@router.post('/complete')
+async def complete(request:Request,db:Session=Depends(get_db)):
+    s,origin=enabled()
+    if request.headers.get('origin')!=origin: return page('Invalid registration origin.',status=403)
+    if request.headers.get('content-type','').split(';')[0]!='application/x-www-form-urlencoded': return page('Invalid form.',status=400)
+    body=bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body)>4096:return page('Form is too large.',status=413)
+    try:
+        values=parse_qs(body.decode(),max_num_fields=2,strict_parsing=True)
+        if set(values)!={'kick','rainbet'} or any(len(v)!=1 for v in values.values()):raise ValueError()
+        token=request.cookies.get(COOKIE,'');row=session(db,token,'verified');guild=row.guild_id;discord_id=row.discord_id;db.rollback()
+        await membership(s,guild,discord_id)
+        row=session(db,token,'verified')
+        network_result='disabled'
+        if vpn_mode(s) != 'disabled':
+            # Consume this check opportunity before network I/O; one lookup per ticket.
+            row.stage='checking'; db.commit()
+            network_result=await check_connection(request,s)
+            row=session(db,token,'checking')
+            if vpn_mode(s)=='block' and network_result=='detected':
+                row.stage='consumed'
+                db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,event_type='vpn_retry_required',created_at=now()))
+                db.commit()
+                return page('A VPN or proxy may be in use. Start again in Discord without that connection, or contact community staff if this is incorrect.',status=403)
+        status=finish(db,row,values['kick'][0],values['rainbet'][0],request,s,network_result=network_result) if network_result!='disabled' else finish(db,row,values['kick'][0],values['rainbet'][0],request,s)
+        response=page({'already':'Your Discord account is already registered in this community.','approved':'Registration completed successfully!','review':'Registration submitted for admin review.'}[status]);response.delete_cookie(COOKIE,path=PREFIX,secure=True,httponly=True,samesite='lax');return response
+    except RegistrationError as exc:return fail(db,exc)
+    except (ValueError,ValidationError):db.rollback();return page('Enter valid Kick and Rainbet usernames. Return to the form to retry.',status=400)
+    except IntegrityError:db.rollback();return page('Registration could not be completed twice. Start again in Discord.',status=409)
+    except Exception:db.rollback();return page('Registration temporarily unavailable. Try again.',status=503)

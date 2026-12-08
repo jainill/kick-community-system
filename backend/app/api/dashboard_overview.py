@@ -25,7 +25,7 @@ def get_dashboard_overview(
     streamer_id = account.streamer_id
 
     total_members = db.query(User).filter(
-        User.streamer_id == streamer_id
+        User.streamer_id == streamer_id, User.status != "deleted"
     ).count()
 
     approved_members = db.query(User).filter(

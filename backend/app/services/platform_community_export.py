@@ -16,7 +16,7 @@ def export_registered_members(db, streamer_id, platform_account):
     from backend.app.models.platform_account import PlatformAccount
     if not isinstance(platform_account, PlatformAccount) or not platform_account.is_active:
         raise PermissionError('Platform account required')
-    members = db.query(User).filter(User.streamer_id == streamer_id).order_by(User.id).limit(EXPORT_LIMIT + 1).all()
+    members = db.query(User).filter(User.streamer_id == streamer_id, User.status != "deleted").order_by(User.id).limit(EXPORT_LIMIT + 1).all()
     if len(members) > EXPORT_LIMIT:
         raise ValueError('Export exceeds 10,000 records')
     out = io.StringIO(newline='')

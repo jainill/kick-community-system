@@ -34,6 +34,18 @@ def _format_notification(template: str, username: str, slot_name: str, position:
     return text[:2000]
 
 
+def normalized_slot_name(value):
+    return " ".join(value.split()).casefold()
+
+
+def duplicate_pending_slot(db, streamer_id, slot_name, exclude_id=None):
+    query = db.query(SlotRequest.slot_name).filter_by(streamer_id=streamer_id, status="pending")
+    if exclude_id is not None:
+        query = query.filter(SlotRequest.id != exclude_id)
+    target = normalized_slot_name(slot_name)
+    return any(normalized_slot_name(name) == target for (name,) in query)
+
+
 def submit_slot_request(db, streamer_id: int, kick_username: str,
                         slot_name: str, kick_message_id: str | None = None):
     username = kick_username.strip()
@@ -60,9 +72,10 @@ def submit_slot_request(db, streamer_id: int, kick_username: str,
             db.rollback()
             return "Slot requests are not available for this channel."
 
+        settings = db.query(StreamerChatSettings).filter_by(streamer_id=streamer_id).populate_existing().one()
         user = db.query(User).filter(
             User.streamer_id == streamer_id,
-            User.kick_username.ilike(username),
+            func.lower(User.kick_username) == username.lower(),
             User.status == "approved",
         ).with_for_update().first()
         if user is None:
@@ -77,6 +90,10 @@ def submit_slot_request(db, streamer_id: int, kick_username: str,
             if duplicate:
                 db.rollback()
                 return "This slot request was already received."
+
+        if settings.prevent_duplicate_slots and duplicate_pending_slot(db, streamer_id, slot):
+            db.rollback()
+            return f"{slot} is already in the slot queue. Please request a different slot."
 
         minutes = settings.cooldown_minutes
         cooldown = db.query(SlotCooldown).filter(

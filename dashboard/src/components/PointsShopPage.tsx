@@ -1,3 +1,5 @@
+import AnimatedValue from "./AnimatedValue";
+import { uiConfirm } from "./UiDialog";
 import EconomyRewardsPanel from "./EconomyRewardsPanel";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
@@ -18,6 +20,7 @@ import {
   type PointsTransaction,
   type ShopItem,
   type ShopItemInput,
+  type ShopLimitPeriod,
   type ShopPurchase,
 } from "../services/api";
 
@@ -29,13 +32,14 @@ type ShopForm = {
   inventory: string;
   purchase_command: string;
   per_user_limit: string;
+  per_user_limit_period: ShopLimitPeriod,
   global_purchase_limit: string;
   enabled: boolean;
 };
 
 const emptyShopForm: ShopForm = {
   name: "", description: "", price: "0", inventory: "", purchase_command: "",
-  per_user_limit: "", global_purchase_limit: "", enabled: true,
+  per_user_limit: "", per_user_limit_period: "lifetime", global_purchase_limit: "", enabled: true,
 };
 
 function errorMessage(error: unknown): string {
@@ -142,6 +146,7 @@ export default function PointsShopPage() {
       inventory: item.inventory === null ? "" : String(item.inventory),
       purchase_command: item.purchase_command || "",
       per_user_limit: item.per_user_limit === null ? "" : String(item.per_user_limit),
+      per_user_limit_period: item.per_user_limit_period || "lifetime",
       global_purchase_limit: item.global_purchase_limit === null ? "" : String(item.global_purchase_limit),
       enabled: item.enabled,
     });
@@ -168,6 +173,7 @@ export default function PointsShopPage() {
         enabled: shopForm.enabled,
         purchase_command: shopForm.purchase_command.trim() || null,
         per_user_limit: optionalNonNegativeInteger(shopForm.per_user_limit, "Per-user limit"),
+        per_user_limit_period: shopForm.per_user_limit_period,
         global_purchase_limit: optionalNonNegativeInteger(shopForm.global_purchase_limit, "Global limit"),
       };
     } catch (err) {
@@ -198,7 +204,7 @@ export default function PointsShopPage() {
     const prompt = action === "refund"
       ? `Refund ${purchase.total_price} points for purchase #${purchase.id} (${purchase.item_name})? This restores stock when inventory is tracked.${purchase.status === "fulfilled" ? " WARNING: This reward has already been fulfilled. Confirm its delivery has been handled before refunding." : ""}`
       : `Mark purchase #${purchase.id} (${purchase.item_name}) as fulfilled?`;
-    if (!window.confirm(prompt)) return;
+    if (!await uiConfirm(prompt)) return;
     setBusy(true); setError(""); setNotice("");
     try {
       if (action === "refund") await refundShopPurchase(purchase.id);
@@ -232,33 +238,33 @@ export default function PointsShopPage() {
       {error && <div className="error-message dashboard-error" role="alert">{error}</div>}
       {notice && <p role="status">{notice}</p>}
       <div className="stat-grid">
-        <div className="stat-card"><span>Total Points Balance</span><strong>{loading ? "..." : (overview?.points.total_balance ?? 0).toLocaleString()}</strong><small>Points held by members</small></div>
-        <div className="stat-card"><span>Total Points Earned</span><strong>{loading ? "..." : (overview?.points.total_earned ?? 0).toLocaleString()}</strong><small>Lifetime points awarded</small></div>
-        <div className="stat-card"><span>Total Points Spent</span><strong>{loading ? "..." : (overview?.points.total_spent ?? 0).toLocaleString()}</strong><small>Lifetime spent or deducted</small></div>
+        <div className="stat-card"><span>Total Points Balance</span><strong><AnimatedValue value={loading?null:overview?.points.total_balance??0} group/></strong><small>Points held by members</small></div>
+        <div className="stat-card"><span>Total Points Earned</span><strong><AnimatedValue value={loading?null:overview?.points.total_earned??0} group/></strong><small>Lifetime points awarded</small></div>
+        <div className="stat-card"><span>Total Points Spent</span><strong><AnimatedValue value={loading?null:overview?.points.total_spent??0} group/></strong><small>Lifetime spent or deducted</small></div>
       </div>
 
       <EconomyRewardsPanel />
       <div className="content-card">
         <div className="section-heading"><div><h3>Member Points ({filteredMembers.length})</h3><p>Search balances and adjust points for approved members.</p></div></div>
-        <div className="form-grid"><label>Search members<input value={memberSearch} onChange={e => setMemberSearch(e.target.value)} placeholder="Kick or Rainbet username" /></label></div>
+        <div className="form-grid" style={{marginBottom:16}}><label>Search members<input value={memberSearch} onChange={e => setMemberSearch(e.target.value)} placeholder="Kick or Rainbet username" /></label></div>
         {loading ? <p>Loading members...</p> : filteredMembers.length === 0 ? <p>No approved members found.</p> : (
           <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Kick</th><th>Rainbet</th><th>Balance</th><th>Earned</th><th>Spent</th><th>Actions</th></tr></thead>
           <tbody>{filteredMembers.map(member => <tr key={member.user_id}>
             <td>{member.kick_username}</td><td>{member.rainbet_username || "-"}</td><td>{member.balance.toLocaleString()}</td><td>{member.lifetime_earned.toLocaleString()}</td><td>{member.lifetime_spent.toLocaleString()}</td>
             <td><div className="table-actions"><button type="button" className="secondary-button" onClick={() => { setSelectedMember(member); setAdjustAmount(""); setAdjustDescription(""); }}>Adjust</button>
-            <button type="button" className="secondary-button" onClick={() => void showTransactions(member)}>History</button></div></td>
+            <button type="button" className="nv-neutral-button" onClick={() => void showTransactions(member)}>History</button></div></td>
           </tr>)}</tbody></table></div>
         )}
-        {selectedMember && <form className="create-form-card" onSubmit={submitAdjustment}>
+        {selectedMember && <form className="create-form-card nv-points-editor" onSubmit={submitAdjustment}>
           <h3>Adjust Points: {selectedMember.kick_username}</h3>
           <p>Positive numbers award points. Negative numbers deduct points.</p>
           <div className="form-grid"><label>Amount<input required type="number" step="1" value={adjustAmount} onChange={e => setAdjustAmount(e.target.value)} placeholder="e.g. 100 or -50" /></label>
           <label>Reason<input required maxLength={500} value={adjustDescription} onChange={e => setAdjustDescription(e.target.value)} placeholder="Reason for adjustment" /></label></div>
           <div className="table-actions"><button className="action-button" disabled={busy} type="submit">{busy ? "Saving..." : "Save Adjustment"}</button>
-          <button type="button" className="secondary-button" onClick={() => setSelectedMember(null)}>Cancel</button></div>
+          <button type="button" className="nv-neutral-button" onClick={() => setSelectedMember(null)}>Cancel</button></div>
         </form>}
-        {transactionMember && <div className="content-card">
-          <div className="section-heading"><h3>Transactions: {transactionMember.kick_username}</h3><button type="button" className="secondary-button" onClick={() => setTransactionMember(null)}>Close</button></div>
+        {transactionMember && <div className="content-card nv-points-editor">
+          <div className="section-heading"><h3>Transactions: {transactionMember.kick_username}</h3><button type="button" className="nv-neutral-button" onClick={() => setTransactionMember(null)}>Close</button></div>
           {loadingTransactions ? <p>Loading transactions...</p> : transactions.length === 0 ? <p>No transactions recorded.</p> :
             <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Date</th><th>Amount</th><th>Type</th><th>Description</th></tr></thead>
             <tbody>{transactions.map(t => <tr key={t.id}><td>{formatDate(t.created_at)}</td><td>{t.amount > 0 ? "+" : ""}{t.amount}</td><td>{t.transaction_type}</td><td>{t.description || "-"}</td></tr>)}</tbody></table></div>}
@@ -279,10 +285,10 @@ export default function PointsShopPage() {
           <tbody>{shopItems.map(item => <tr key={item.id}>
             <td><strong>{item.name}</strong><small>{item.description || ""}</small></td><td>{item.price.toLocaleString()}</td><td>{item.inventory === null ? "Unlimited" : item.inventory}</td>
             <td>{item.purchase_command || "-"}</td><td><span className={`status ${item.enabled ? "active-status" : "suspended-status"}`}>{item.enabled ? "Enabled" : "Disabled"}</span></td>
-            <td><div className="table-actions"><button type="button" className="secondary-button" onClick={() => openEditShopForm(item)}>Edit</button>
-              <button type="button" className={item.enabled ? "danger-button" : "action-button"} disabled={busy} onClick={() => void toggleShopItem(item)}>{item.enabled ? "Disable" : "Enable"}</button></div></td>
+            <td><div className="table-actions"><button type="button" className="nv-neutral-button" onClick={() => openEditShopForm(item)}>Edit</button>
+              <button type="button" role="switch" aria-label={`Enable ${item.name}`} aria-checked={item.enabled} disabled={busy} onClick={() => void toggleShopItem(item)}>{item.enabled ? "Enabled" : "Disabled"}</button></div></td>
           </tr>)}</tbody></table></div>}
-        {showShopForm && <form className="create-form-card" onSubmit={saveShopItem}>
+        {showShopForm && <form className="create-form-card nv-points-editor" onSubmit={saveShopItem}>
           <h3>{editingShopItem === null ? "Create Shop Reward" : `Edit Shop Reward #${editingShopItem}`}</h3>
           <div className="form-grid">
             <label>Reward name *<input required maxLength={100} value={shopForm.name} onChange={e => setShopForm({ ...shopForm, name: e.target.value })} /></label>
@@ -291,16 +297,17 @@ export default function PointsShopPage() {
             <label>Inventory (empty = unlimited)<input type="number" min="0" step="1" value={shopForm.inventory} onChange={e => setShopForm({ ...shopForm, inventory: e.target.value })} /></label>
             <label>Purchase command<input maxLength={50} value={shopForm.purchase_command} onChange={e => setShopForm({ ...shopForm, purchase_command: e.target.value })} placeholder="!buyreward" /></label>
             <label>Per-user limit (empty = none)<input type="number" min="1" step="1" value={shopForm.per_user_limit} onChange={e => setShopForm({ ...shopForm, per_user_limit: e.target.value })} /></label>
+            <label>Per-user limit period<select disabled={!shopForm.per_user_limit.trim()} value={shopForm.per_user_limit_period} onChange={e => setShopForm({ ...shopForm, per_user_limit_period: e.target.value as ShopLimitPeriod })}><option value="lifetime">Lifetime</option><option value="daily">Daily (UTC)</option><option value="weekly">Weekly (Monday UTC)</option><option value="monthly">Monthly (UTC)</option></select></label>
             <label>Global purchase limit (empty = none)<input type="number" min="1" step="1" value={shopForm.global_purchase_limit} onChange={e => setShopForm({ ...shopForm, global_purchase_limit: e.target.value })} /></label>
-            <label>Reward status<select value={shopForm.enabled ? "enabled" : "disabled"} onChange={e => setShopForm({ ...shopForm, enabled: e.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
-          </div>
+            </div>
+          <label className="nv-reward-switch"><span>Reward enabled</span><input type="checkbox" role="switch" checked={shopForm.enabled} onChange={e=>setShopForm({...shopForm,enabled:e.target.checked})}/></label>
           <div className="table-actions"><button type="submit" disabled={busy} className="action-button">{busy ? "Saving..." : "Save Reward"}</button>
-            <button type="button" className="secondary-button" onClick={() => setShowShopForm(false)}>Cancel</button></div>
+            <button type="button" className="nv-neutral-button" onClick={() => setShowShopForm(false)}>Cancel</button></div>
         </form>}
       </div>
 
       <div className="content-card"><div className="section-heading"><div><h3>Shop Purchases ({filteredPurchases.length})</h3><p>Review reward orders, fulfill them, or refund points.</p></div></div>
-        <div className="form-grid"><label>Filter purchases<select value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></select></label><label>Search purchase<input value={purchaseSearch} onChange={e => setPurchaseSearch(e.target.value)} placeholder="Kick name, reward, or ID" /></label></div>
+        <div className="form-grid nv-purchase-filters"><label>Filter purchases<select value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></select></label><label>Search purchase<input value={purchaseSearch} onChange={e => setPurchaseSearch(e.target.value)} placeholder="Kick name, reward, or ID" /></label></div>
         {loading ? <p>Loading purchases...</p> : filteredPurchases.length === 0 ? <p>No purchases found.</p> :
           <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>ID</th><th>Kick</th><th>Reward</th><th>Points</th><th>Purchased</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{filteredPurchases.map(p => <tr key={p.id}><td>#{p.id}</td><td>{p.kick_username}</td><td>{p.item_name}</td><td>{p.total_price.toLocaleString()}</td><td>{formatDate(p.purchased_at)}</td>

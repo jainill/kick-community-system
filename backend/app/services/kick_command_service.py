@@ -10,6 +10,7 @@ def handle_signup(db, streamer_id: int, kick_username: str) -> str:
         .filter(
             User.streamer_id == streamer_id,
             User.kick_username.ilike(kick_username),
+            User.status != "deleted",
         )
         .first()
     )

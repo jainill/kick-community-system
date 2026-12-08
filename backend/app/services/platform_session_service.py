@@ -22,7 +22,7 @@ def hash_platform_session_token(token: str) -> str:
 
     return hmac.new(
         secret.encode(),
-        token.encode(),
+        b"kcms-owner-password-v2\0" + token.encode(),
         hashlib.sha256,
     ).hexdigest()
 

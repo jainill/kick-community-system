@@ -13,6 +13,9 @@ from backend.app.database.connection import SessionLocal
 from backend.app.models.chat_command import ChatCommand
 from backend.app.models.streamer import Streamer
 from backend.app.services.kick_chat_service import send_kcms_chat_reply
+from backend.app.services.live_feature_policy import live_enabled
+from backend.app.core.config import get_settings
+from backend.app.services.mixed_chat_delivery import send_mixed_reply, trial_enabled, MixedDeliveryStopped
 
 logger = logging.getLogger(__name__)
 _next = {}
@@ -50,6 +53,8 @@ async def run_timers():
                 ).all()
                 active = set()
                 for cmd, streamer in enabled:
+                    if not live_enabled(db, streamer.id, "commands"):
+                        continue
                     options = cmd.options or {}
                     seconds = options.get('timer_seconds', (options.get('timer_minutes') or 0)*60)
                     if not isinstance(seconds, int) or seconds < 30 or seconds > 86400:
@@ -67,9 +72,16 @@ async def run_timers():
                         _next[cmd.id] = (minutes, now + minutes * 60)
                         continue
                     try:
-                        await send_kcms_chat_reply(db, int(streamer.kick_channel_id), content)
+                        if trial_enabled(streamer, get_settings()):
+                            await send_mixed_reply(send_kcms_chat_reply, db, int(streamer.kick_channel_id), content, enabled=True)
+                        else:
+                            await send_kcms_chat_reply(db, int(streamer.kick_channel_id), content)
                     except asyncio.CancelledError:
                         raise
+                    except MixedDeliveryStopped:
+                        # Never replay already accepted parts within this timer cycle.
+                        _next[cmd.id] = (minutes, now + minutes * 60)
+                        logger.warning('Multipart timed command stopped for command %s; no retry this cycle', cmd.id)
                     except Exception:
                         # An API outage shouldn't suppress announcements for a full
                         # interval. Retry later; never spam in the 10s polling loop.

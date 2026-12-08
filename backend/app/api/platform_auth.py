@@ -1,5 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from datetime import datetime, timedelta, timezone
+from backend.app.models.owner_security_event import OwnerSecurityEvent
+from backend.app.services.platform_access_security import require_allowed_ip
+from backend.app.services.owner_email import notify_owner_login
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -10,6 +14,7 @@ from backend.app.api.platform_auth_dependencies import (
     get_current_platform_account,
 )
 from backend.app.services.password_service import verify_password
+from backend.app.services.owner_security import record_login, encrypt_connection_ip
 from backend.app.services.platform_session_service import (
     create_platform_session,
     revoke_platform_session,
@@ -38,12 +43,26 @@ def set_platform_cookie(response: Response, token: str):
     )
 
 
+def failed_login(db, request, settings, account):
+    if account is None:
+        record_login(db, request, "platform", False)
+        return
+    # Hold the account row lock through the failure event commit.
+    db.add(OwnerSecurityEvent(scope="platform", successful=False, account_id=account.id,
+        encrypted_ip=encrypt_connection_ip(request, settings), created_at=datetime.now(timezone.utc)))
+    db.commit()
+
+
 @router.post("/login")
 def platform_login(
     payload: PlatformLoginRequest,
+    request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
+    settings = get_settings()
+    require_allowed_ip(request, settings)
     username = payload.username.strip().lower()
 
     account = (
@@ -52,20 +71,33 @@ def platform_login(
             PlatformAccount.username == username,
             PlatformAccount.is_active.is_(True),
         )
+        .with_for_update()
         .first()
     )
 
+    if account:
+        recent_failures = db.query(OwnerSecurityEvent).filter(
+            OwnerSecurityEvent.scope == 'platform', OwnerSecurityEvent.account_id == account.id,
+            OwnerSecurityEvent.successful.is_(False),
+            OwnerSecurityEvent.created_at > datetime.now(timezone.utc) - timedelta(minutes=5),
+        ).count()
+        if recent_failures >= 10:
+            raise HTTPException(429, 'Too many failed sign-in attempts. Try again later.')
     if not account or not verify_password(
         payload.password,
         account.password_hash if account else None,
     ):
+        failed_login(db, request, settings, account)
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password.",
         )
 
     token, _ = create_platform_session(db, account.id)
+    record_login(db, request, "platform", True, account_id=account.id)
     set_platform_cookie(response, token)
+    if getattr(settings, "OWNER_EMAIL_LOGIN_ALERTS", False) and username == settings.PLATFORM_EMAIL_USERNAME:
+        background_tasks.add_task(notify_owner_login, settings)
 
     return {
         "message": "Platform Owner login successful.",

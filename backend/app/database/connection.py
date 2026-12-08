@@ -51,3 +51,8 @@ from backend.app.models.platform_account import PlatformAccount
 from backend.app.models.platform_session import PlatformSession
 
 from backend.app.models.hunt_prediction import HuntPrediction, HuntPredictionGuess
+from backend.app.models.owner_security_event import OwnerSecurityEvent
+
+from backend.app.models.community_registration import CommunityRegistrationSession, CommunityRegistrationEvent
+
+from backend.app.models.owner_alert_dispatch import OwnerAlertDispatch

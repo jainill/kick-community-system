@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from decimal import Decimal
-from backend.app.services.giveaway_claim_service import create_draw_claims, list_claims, save_payout, override_expired_claim
+from backend.app.services.giveaway_claim_service import create_draw_claims, list_claims, save_payout, override_expired_claim, list_prize_history, dismiss_expired_claim
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timezone
@@ -21,8 +21,10 @@ from backend.app.models.system_setting import SystemSetting
 from backend.app.models.streamer import Streamer
 from backend.app.models.discord_notification import DiscordNotification
 from backend.app.models.notification_delivery import NotificationDelivery
+from backend.app.services import giveaway_engine
 from backend.app.services.giveaway_service import (
     configure_giveaway,
+    clear_queue,
     draw_giveaway_winner,
     giveaway_control,
     update_giveaway_control,
@@ -36,7 +38,9 @@ class GiveawayConfiguration(BaseModel):
 
 
 class GiveawayDrawRequest(BaseModel):
-    winner_count: int = Field(default=1, ge=1, le=25)
+    winner_count: int = Field(default=1, ge=1, le=1)
+    request_id: str | None = Field(default=None, min_length=16, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    expected_previous_draw_id: int | None = Field(default=None,ge=0)
 
 
 class GiveawayPauseRequest(BaseModel):
@@ -51,15 +55,18 @@ def start_giveaway(
     db: Session = Depends(get_db),
 ):
     try:
-        giveaway = configure_giveaway(db, account.streamer_id, data.keyword)
+        giveaway = configure_giveaway(db, account.streamer_id, data.keyword, commit=False)
+        record_audit_log(db,streamer_id=account.streamer_id,action="giveaway_keyword_saved",actor_role=account.role,target_type="giveaway",target_id=giveaway.id,after_data={"keyword":giveaway.keyword},source="dashboard")
+        db.commit()
         return {
             "success": True,
-            "message": "Giveaway started.",
+            "message": "Giveaway keyword saved.",
             "giveaway_id": giveaway.id,
             "keyword": giveaway.keyword,
             "is_active": giveaway.is_active,
         }
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -74,7 +81,8 @@ def get_active_giveaway(
     ).order_by(Giveaway.id.desc()).first()
 
     if giveaway is None:
-        return {"active": False, "giveaway": None}
+        last=db.query(Giveaway).filter_by(streamer_id=account.streamer_id).order_by(Giveaway.id.desc()).first()
+        return {"active": False, "giveaway": None,"saved_keyword":last.keyword if last else None}
 
     count = db.query(GiveawayEntry).filter(
         GiveawayEntry.streamer_id == account.streamer_id,
@@ -89,6 +97,7 @@ def get_active_giveaway(
             "keyword": giveaway.keyword,
             "created_at": giveaway.created_at,
             "entry_count": count,
+            "latest_draw_id": db.query(func.max(GiveawayDraw.id)).filter_by(streamer_id=account.streamer_id,giveaway_id=giveaway.id).scalar() or 0,
             "control": giveaway_control(db, account.streamer_id, giveaway.id),
         },
     }
@@ -97,6 +106,7 @@ def get_active_giveaway(
 
 @router.get("/history")
 def get_giveaway_history(
+    include_draws: bool = False,
     account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
@@ -112,6 +122,12 @@ def get_giveaway_history(
         ).all()
     }
     results = []
+    ids=[g.id for g in giveaways if str(g.id) not in hidden_ids]
+    draw_summaries = {gid:(count,latest) for gid,count,latest in db.query(GiveawayDraw.giveaway_id,func.count(GiveawayDraw.id),func.max(GiveawayDraw.id)).filter(GiveawayDraw.streamer_id==account.streamer_id,GiveawayDraw.giveaway_id.in_(ids)).group_by(GiveawayDraw.giveaway_id).all()} if ids else {}
+    draws_by_queue={}
+    if ids and include_draws:
+        for draw in db.query(GiveawayDraw).filter(GiveawayDraw.streamer_id==account.streamer_id,GiveawayDraw.giveaway_id.in_(ids)).order_by(GiveawayDraw.id.desc()).all():
+            draws_by_queue.setdefault(draw.giveaway_id,[]).append(draw)
 
     for giveaway in giveaways:
         if str(giveaway.id) in hidden_ids:
@@ -121,7 +137,10 @@ def get_giveaway_history(
             GiveawayEntry.streamer_id == account.streamer_id,
         ).count()
 
+        draws = draws_by_queue.get(giveaway.id,[])
         results.append({
+            "winner_records": [{"draw_id": d.id, "draw_method": d.draw_method, "drawn_at": d.drawn_at,
+                                "winners": d.winners} for d in draws],
             "id": giveaway.id,
             "keyword": giveaway.keyword,
             "is_active": giveaway.is_active,
@@ -130,7 +149,8 @@ def get_giveaway_history(
             "entry_count": entry_count,
             "created_at": giveaway.created_at,
             "ended_at": giveaway.ended_at,
-            "draw_count": db.query(GiveawayDraw).filter(GiveawayDraw.giveaway_id == giveaway.id, GiveawayDraw.streamer_id == account.streamer_id).count(),
+            "draw_count": draw_summaries.get(giveaway.id,(0,0))[0],
+            "latest_draw_id": draw_summaries.get(giveaway.id,(0,0))[1],
         })
 
     return {
@@ -146,6 +166,7 @@ def end_giveaway(
     account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
+    giveaway_engine.lock_streamer(db, account.streamer_id)
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id,
         Giveaway.streamer_id == account.streamer_id,
@@ -242,6 +263,7 @@ def remove_giveaway_entry(
     account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
+    giveaway_engine.lock_streamer(db, account.streamer_id)
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id,
         Giveaway.streamer_id == account.streamer_id,
@@ -280,33 +302,18 @@ def clear_giveaway_entries(
     account: DashboardAccount = Depends(require_operational_roles),
     db: Session = Depends(get_db),
 ):
-    giveaway = db.query(Giveaway).filter(
-        Giveaway.id == giveaway_id,
-        Giveaway.streamer_id == account.streamer_id,
-        Giveaway.is_active.is_(True),
-    ).first()
-    if giveaway is None:
-        raise HTTPException(status_code=404, detail="Active giveaway not found.")
-
-    entries = db.query(GiveawayEntry).filter(
-        GiveawayEntry.giveaway_id == giveaway_id,
-        GiveawayEntry.streamer_id == account.streamer_id,
-    ).all()
-    record_audit_log(
-        db,
-        streamer_id=account.streamer_id,
-        action="giveaway_entries_cleared",
-        actor_role=account.role,
-        target_type="giveaway",
-        target_id=giveaway_id,
-        before_data={"entry_count": len(entries)},
-        after_data={"entry_count": 0},
-        source="dashboard",
-    )
-    for entry in entries:
-        db.delete(entry)
-    db.commit()
-    return {"success": True, "removed": len(entries)}
+    try:
+        fresh, removed = clear_queue(db, account.streamer_id, giveaway_id)
+        record_audit_log(db, streamer_id=account.streamer_id,
+            action="giveaway_entries_cleared", actor_role=account.role,
+            target_type="giveaway", target_id=giveaway_id,
+            before_data={"entry_count": removed}, after_data={"entry_count": 0, "queue_id": fresh.id},
+            source="dashboard")
+        db.commit()
+        return {"success": True, "removed": removed, "giveaway_id": fresh.id, "keyword": fresh.keyword}
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc))
 
 
 @router.delete("/{giveaway_id}")
@@ -364,6 +371,7 @@ def delete_completed_giveaway(
 def pause_giveaway(giveaway_id: int, data: GiveawayPauseRequest,
                    account: DashboardAccount = Depends(require_operational_roles),
                    db: Session = Depends(get_db)):
+    giveaway_engine.lock_streamer(db, account.streamer_id)
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
         Giveaway.is_active.is_(True),
@@ -383,6 +391,7 @@ def pause_giveaway(giveaway_id: int, data: GiveawayPauseRequest,
 def exclude_giveaway_entry(giveaway_id: int, entry_id: int,
                            account: DashboardAccount = Depends(require_operational_roles),
                            db: Session = Depends(get_db)):
+    giveaway_engine.lock_streamer(db, account.streamer_id)
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
         Giveaway.is_active.is_(True),
@@ -411,6 +420,7 @@ def exclude_giveaway_entry(giveaway_id: int, entry_id: int,
 def restore_giveaway_participant(giveaway_id: int, user_id: int,
                                 account: DashboardAccount = Depends(require_operational_roles),
                                 db: Session = Depends(get_db)):
+    giveaway_engine.lock_streamer(db, account.streamer_id)
     giveaway = db.query(Giveaway).filter(
         Giveaway.id == giveaway_id, Giveaway.streamer_id == account.streamer_id,
         Giveaway.is_active.is_(True),
@@ -430,16 +440,38 @@ def restore_giveaway_participant(giveaway_id: int, user_id: int,
     return {"success": True, "control": control}
 
 
+def execute_draw(db, streamer_id, giveaway_id, data, reroll=False):
+    if giveaway_engine.lock_streamer(db, streamer_id) is None:
+        raise ValueError("Streamer not found.")
+    key = f"request:{data.request_id}" if data.request_id else None
+    prior = giveaway_engine.setting(db, streamer_id, key) if key else None
+    if prior:
+        saved = prior.value
+        if saved.get("giveaway_id") != giveaway_id or saved.get("reroll") != reroll:
+            raise ValueError("Request ID already used for another draw.")
+        return saved
+    if data.expected_previous_draw_id is not None:
+        latest=db.query(func.max(GiveawayDraw.id)).filter_by(streamer_id=streamer_id,giveaway_id=giveaway_id).scalar() or 0
+        if latest != data.expected_previous_draw_id:
+            db.rollback()
+            raise HTTPException(409,"The draw state changed. Refresh the queue before drawing again.")
+    result = draw_giveaway_winner(db, streamer_id, giveaway_id, winner_count=data.winner_count,
+                                  reroll=reroll, commit=False)
+    create_draw_claims(db, streamer_id, result["draw_id"], commit=False)
+    if key:
+        giveaway_engine.store(db, streamer_id, key, result)
+    db.commit()
+    return result
+
+
 @router.post("/{giveaway_id}/draw")
 def draw_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawRequest(),
                 account: DashboardAccount = Depends(require_operational_roles),
                 db: Session = Depends(get_db)):
     try:
-        result = draw_giveaway_winner(db, account.streamer_id, giveaway_id,
-                                      winner_count=data.winner_count)
-        create_draw_claims(db, account.streamer_id, result["draw_id"])
-        return {"success": True, "result": result}
+        return {"success": True, "result": execute_draw(db, account.streamer_id, giveaway_id, data)}
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -448,12 +480,46 @@ def reroll_winner(giveaway_id: int, data: GiveawayDrawRequest = GiveawayDrawRequ
                   account: DashboardAccount = Depends(require_operational_roles),
                   db: Session = Depends(get_db)):
     try:
-        result = draw_giveaway_winner(db, account.streamer_id, giveaway_id,
-                                      winner_count=data.winner_count, reroll=True)
-        create_draw_claims(db, account.streamer_id, result["draw_id"])
-        return {"success": True, "result": result}
+        return {"success": True, "result": execute_draw(db, account.streamer_id, giveaway_id, data, reroll=True)}
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/prize-history")
+def get_prize_history(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+                      account: DashboardAccount = Depends(require_operational_roles),
+                      db: Session = Depends(get_db)):
+    return list_prize_history(db, account.streamer_id, offset, limit)
+
+
+@router.get("/draw-records/{draw_id}")
+def inspect_draw_record(draw_id:int, account: DashboardAccount=Depends(require_operational_roles),
+                        db:Session=Depends(get_db)):
+    import hashlib, json
+    draw=db.query(GiveawayDraw).filter_by(streamer_id=account.streamer_id,id=draw_id).first()
+    if draw is None:
+        raise HTTPException(404,"Draw not found.")
+    snapshot=draw.entry_snapshot or []
+    digest=hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    winners=draw.winners or []
+    membership_ok=(bool(winners) and len({w['user_id'] for w in winners})==len(winners) and all(w in snapshot for w in winners))
+    transcript=None; replay_matches=None
+    if draw.draw_method.startswith("hash_rank_v1_") and draw.notes:
+        try:
+            proof=json.loads(draw.notes)
+            if proof.get('scheme')=="hash_rank_v1_replay":
+                seed=bytes.fromhex(proof['seed_hex'])
+                if len(seed)!=32: raise ValueError("Invalid seed")
+                transcript=proof
+                replay_matches=giveaway_engine.hash_rank(snapshot,len(winners),seed)==winners
+        except (ValueError,TypeError,KeyError,AttributeError):
+            replay_matches=False
+    return {"draw_id":draw.id,"draw_method":draw.draw_method,"snapshot_hash":draw.snapshot_hash,
+            "snapshot_matches":digest==draw.snapshot_hash,"winner_membership_matches":membership_ok,
+            "entry_snapshot":snapshot,"winners":winners,"transcript":transcript,"hash_replay_matches":replay_matches,
+            "independent_entropy_verified":False,
+            "verification_scope":"Stored-record integrity and hash replay only; not proof of unbiased entropy."}
 
 
 @router.get("/{giveaway_id}/draw")
@@ -727,4 +793,21 @@ def override_expired_giveaway_claim(data: GiveawayOverrideRequest,
         return {'success': True, 'claim': override_expired_claim(db, account.streamer_id,
             data.draw_id, data.user_id, account.role, data.reason)}
     except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+class GiveawayDismissRequest(BaseModel):
+    draw_id: int = Field(gt=0)
+    user_id: int = Field(gt=0)
+
+
+@router.post("/dismiss-expired-claim")
+def dismiss_expired_giveaway_claim(data: GiveawayDismissRequest,
+                                  account: DashboardAccount = Depends(require_owner_or_admin),
+                                  db: Session = Depends(get_db)):
+    try:
+        return {'success': True, 'claim': dismiss_expired_claim(db, account.streamer_id,
+            data.draw_id, data.user_id, account.role)}
+    except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc))

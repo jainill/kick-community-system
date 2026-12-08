@@ -95,6 +95,9 @@ class RegistrationModal(discord.ui.Modal, title="Community Registration"):
 
     async def on_submit(self, interaction: discord.Interaction):
 
+        if get_settings().COMMUNITY_WEB_REGISTRATION_ENABLED:
+            await interaction.response.send_message("Please use the updated Register button.", ephemeral=True)
+            return
         db = SessionLocal()
 
         try:
@@ -150,6 +153,24 @@ class RegistrationView(discord.ui.View):
     async def register_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild_id is None:
             await interaction.response.send_message("Use this button inside your server.", ephemeral=True)
+            return
+        if get_settings().COMMUNITY_WEB_REGISTRATION_ENABLED:
+            from backend.app.services.community_registration import issue, RegistrationError
+            db = SessionLocal()
+            try:
+                url = issue(db, interaction.guild_id, interaction.user.id, get_settings())
+            except RegistrationError as exc:
+                await interaction.response.send_message(str(exc), ephemeral=True)
+                return
+            except Exception:
+                db.rollback()
+                await interaction.response.send_message("Registration is temporarily unavailable.", ephemeral=True)
+                return
+            finally:
+                db.close()
+            view = discord.ui.View(timeout=900)
+            view.add_item(discord.ui.Button(label="Open registration", url=url))
+            await interaction.response.send_message("Continue to secure registration.", view=view, ephemeral=True)
             return
         await interaction.response.send_modal(RegistrationModal())
 
@@ -219,6 +240,10 @@ async def setup_predictions(interaction: discord.Interaction):
             await interaction.followup.send("Connect exactly one active KCMS streamer to this server first.", ephemeral=True)
             return
         streamer = streamers[0]
+        from backend.app.services.live_feature_policy import live_enabled
+        if not live_enabled(db, streamer.id, "predictions"):
+            await interaction.followup.send("Predictions are temporarily unavailable.", ephemeral=True)
+            return
         channel = db.query(SystemSetting).filter_by(streamer_id=streamer.id, category="hunt_predictions", key="discord_channel_id").first()
         if not channel or str(channel.value) != str(interaction.channel_id) or not hasattr(interaction.channel, "send"):
             await interaction.followup.send("Save this prediction channel in KCMS Settings first.", ephemeral=True)

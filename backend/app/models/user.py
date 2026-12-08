@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     UniqueConstraint,
+    Index,
 )
 from sqlalchemy.sql import func
 
@@ -25,6 +26,10 @@ class User(Base):
     )
 
     discord_id = Column(String(32), nullable=False, index=True)
+    # Deleted registrations retain their internal ID for historical foreign keys.
+    # The original Discord identity is released from the active uniqueness constraint.
+    archived_discord_id = Column(String(32), nullable=True)
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     kick_username = Column(String(100), nullable=True)
     kick_user_id = Column(String(64), nullable=True)
     rainbet_username = Column(String(100), nullable=True)
@@ -56,6 +61,7 @@ class User(Base):
     )
 
     __table_args__ = (
+        Index("ix_users_archive_identity", "streamer_id", "archived_discord_id", "archived_at"),
         UniqueConstraint(
             "streamer_id",
             "discord_id",

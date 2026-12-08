@@ -15,7 +15,7 @@ def register_user(
     streamer = db.query(Streamer).filter(
         Streamer.discord_guild_id == str(discord_guild_id),
         Streamer.is_active.is_(True)
-    ).first()
+    ).with_for_update().first()
 
     if not streamer:
         return {
@@ -36,11 +36,13 @@ def register_user(
 
     duplicate_kick = db.query(User).filter(
         User.streamer_id == streamer.id,
+        User.status != "deleted",
         User.kick_username.ilike(registration.kick_username)
     ).first()
 
     duplicate_rainbet = db.query(User).filter(
         User.streamer_id == streamer.id,
+        User.status != "deleted",
         User.rainbet_username.ilike(registration.rainbet_username)
     ).first()
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isRoutineAudit } from "./auditPresentation";
 import { getAuditLogHistory, type KcmsAuditLog, type Streamer } from "../services/api";
 
 type Props = { mode: "streamer" | "platform"; streamers: Streamer[] };
@@ -9,10 +10,21 @@ function formatDate(raw: string | null) {
   return Number.isNaN(d.getTime()) ? raw : d.toLocaleString();
 }
 
+export function matchingAuditLogs(logs: KcmsAuditLog[], search: string) {
+  const term = search.trim().toLowerCase();
+  if (!term) return logs;
+  return logs.filter(log => [log.action, log.target_type, log.target_id, log.source,
+    log.actor_role, String(log.streamer_id ?? "")].some(value => String(value || "").toLowerCase().includes(term)));
+}
+export function visibleAuditLogs(logs: KcmsAuditLog[], showRoutine: boolean) {
+  return showRoutine ? logs : logs.filter(log => !isRoutineAudit(log.action));
+}
+
 export default function AuditLogsPage({ mode, streamers }: Props) {
   const [streamerId, setStreamerId] = useState("");
   const [logs, setLogs] = useState<KcmsAuditLog[]>([]);
   const [search, setSearch] = useState("");
+  const [showRoutine,setShowRoutine]=useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,12 +42,9 @@ export default function AuditLogsPage({ mode, streamers }: Props) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    if (!term) return logs;
-    return logs.filter(log => [log.action, log.target_type, log.target_id, log.source,
-      log.actor_role, String(log.streamer_id ?? "")].some(value => String(value || "").toLowerCase().includes(term)));
-  }, [logs, search]);
+  const matching = useMemo(() => matchingAuditLogs(logs, search), [logs, search]);
+  const routineCount = matching.filter(log => isRoutineAudit(log.action)).length;
+  const filtered = useMemo(() => visibleAuditLogs(matching, showRoutine), [matching, showRoutine]);
 
   return <div className="kcms-audit-page">
     <div className="welcome">
@@ -46,13 +55,13 @@ export default function AuditLogsPage({ mode, streamers }: Props) {
     </div>
     <div className="content-card">
       <div className="section-heading">
-        <div><h3>Recorded activity</h3><p>Most recent 200 entries. Read-only.</p></div>
+        <div><h3>Recorded activity</h3><p>Most recent 200 source entries. Read-only. Routine access and random-selection events are hidden by default, never deleted.</p></div>
         <button className="secondary-button" onClick={() => void refresh()} disabled={loading}>
           {loading ? "Loading..." : "Refresh logs"}
         </button>
       </div>
       <div className="kcms-audit-controls">
-        <label>Search actions
+        <label className="nv-inline-switch"><input type="checkbox" role="switch" checked={showRoutine} onChange={e=>setShowRoutine(e.target.checked)}/><span>Show routine events ({routineCount})</span></label><label>Search actions
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search action, source, target..." />
         </label>
         {mode === "platform" && <label>Streamer
@@ -62,6 +71,7 @@ export default function AuditLogsPage({ mode, streamers }: Props) {
           </select>
         </label>}
       </div>
+      {!loading && !error && <p role="status">Showing {filtered.length} of {matching.length} matching records. {routineCount === 0 ? "No routine events in the current results." : showRoutine ? `${routineCount} routine events included.` : `${routineCount} routine events hidden.`}</p>}
       {error && <p className="error-message" role="alert">{error}</p>}
       {!loading && !error && filtered.length === 0 && <p>No matching audit records found.</p>}
       <div className="table-wrapper">

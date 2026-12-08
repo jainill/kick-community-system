@@ -1,0 +1,53 @@
+"""Private dashboard login records, with bounded retention and optional encrypted IP."""
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
+import logging
+from cryptography.fernet import Fernet, InvalidToken
+from backend.app.core.config import get_settings
+from backend.app.models.owner_security_event import OwnerSecurityEvent
+
+RETENTION_DAYS = 30
+logger = logging.getLogger(__name__)
+
+
+def cutoff():
+    return datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+
+
+def ip_cipher(settings):
+    if not settings.OWNER_LOGIN_IP_ENABLED or not settings.OWNER_LOGIN_IP_KEY:
+        return None
+    return Fernet(settings.OWNER_LOGIN_IP_KEY.get_secret_value().encode())
+
+
+def encrypt_connection_ip(request, settings):
+    # Only use the ASGI client address. Never read arbitrary forwarded headers.
+    # Production reverse proxy must be verified before IP collection is enabled.
+    try:
+        cipher = ip_cipher(settings)
+        if cipher is None or not request.client:
+            return None
+        return cipher.encrypt(str(ip_address(request.client.host)).encode()).decode()
+    except (ValueError, TypeError):
+        return None
+
+
+def reveal_ip(value, settings):
+    try:
+        cipher = ip_cipher(settings)
+        return cipher.decrypt(value.encode()).decode() if cipher and value else None
+    except (ValueError, TypeError, InvalidToken):
+        return None
+
+
+def record_login(db, request, scope, successful, streamer_id=None, account_id=None):
+    try:
+        db.query(OwnerSecurityEvent).filter(OwnerSecurityEvent.created_at < cutoff()).delete(synchronize_session=False)
+        db.add(OwnerSecurityEvent(scope=scope, successful=successful, streamer_id=streamer_id,
+            account_id=account_id, encrypted_ip=encrypt_connection_ip(request, get_settings()),
+            created_at=datetime.now(timezone.utc)))
+        db.commit()
+    except Exception:
+        db.rollback()
+        # Preserve existing authentication availability; no raw exceptions or IPs logged.
+        logger.warning("Dashboard security event could not be recorded")

@@ -4,6 +4,7 @@ from backend.app.services.economy_rewards import EconomyRules, load_rules, save_
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from backend.app.services.shop_limit_period import LimitPeriod
 from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
@@ -48,6 +49,7 @@ class ShopItemCreate(BaseModel):
     enabled: bool = True
     purchase_command: str | None = Field(default=None, max_length=50)
     per_user_limit: int | None = Field(default=None, ge=1)
+    per_user_limit_period: LimitPeriod = "lifetime"
     global_purchase_limit: int | None = Field(default=None, ge=1)
     options: dict | list | None = None
 
@@ -60,6 +62,7 @@ class ShopItemUpdate(BaseModel):
     enabled: bool | None = None
     purchase_command: str | None = Field(default=None, max_length=50)
     per_user_limit: int | None = Field(default=None, ge=1)
+    per_user_limit_period: LimitPeriod = "lifetime"
     global_purchase_limit: int | None = Field(default=None, ge=1)
     options: dict | list | None = None
 
@@ -204,7 +207,7 @@ def adjust_member_points(
         User.id == user_id,
         User.streamer_id == account.streamer_id,
         User.status == "approved",
-    ).first()
+    ).with_for_update().first()
 
     if user is None:
         raise HTTPException(404, "Approved member not found.")
@@ -363,6 +366,7 @@ def get_shop_items(
                 "enabled": item.enabled,
                 "purchase_command": item.purchase_command,
                 "per_user_limit": item.per_user_limit,
+                "per_user_limit_period": item.per_user_limit_period,
                 "global_purchase_limit": item.global_purchase_limit,
                 "options": item.options,
                 "created_at": item.created_at,
@@ -636,6 +640,9 @@ def refund_shop_purchase(
 
         if points is None:
             raise HTTPException(404, "Member points account not found.")
+        if db.query(User.id).filter(User.id == purchase.user_id,
+                User.streamer_id == account.streamer_id, User.status == "deleted").first():
+            raise HTTPException(409, "Registration was deleted. Historical purchase refunds require manual resolution.")
 
         old_balance = points.balance
 

@@ -6,6 +6,9 @@ from backend.app.database.dependencies import get_db
 from backend.app.api.auth_dependencies import get_current_dashboard_user, require_roles
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.chat_command import ChatCommand
+from backend.app.models.streamer import Streamer
+from backend.app.core.config import get_settings
+from backend.app.services.public_shop import public_shop_url
 from backend.app.services.custom_chat_commands import normalized_name, validate_command
 from backend.app.services.audit_service import record_audit_log
 from backend.app.services.builtin_chat_commands import (
@@ -41,9 +44,17 @@ class BuiltinCommandInput(BaseModel):
     enabled: bool = True
 
 
+def pack_for_account(config, account, db):
+    packed = pack_builtin(config, account.role)
+    if config['key'] == 'shop':
+        streamer = db.get(Streamer, account.streamer_id)
+        packed['shop_url'] = public_shop_url(get_settings(), streamer.slug) if streamer else None
+    return packed
+
+
 @router.get('/built-ins')
 def list_builtins(account: DashboardAccount = Depends(get_current_dashboard_user),db: Session=Depends(get_db)):
-    return {'commands': [pack_builtin(c, account.role) for c in load_builtin_commands(db, account.streamer_id).values()]}
+    return {'commands': [pack_for_account(c, account, db) for c in load_builtin_commands(db, account.streamer_id).values()]}
 
 
 @router.put('/built-ins/{command_key}')
@@ -61,11 +72,14 @@ def update_builtin(command_key: str,data: BuiltinCommandInput,
         before = load_builtin_commands(db, account.streamer_id)[command_key]
         config = validate_builtin(db, account.streamer_id, command_key, data.model_dump())
         save_builtin(db, account.streamer_id, command_key, config)
-        record_audit_log(db,streamer_id=account.streamer_id,action='builtin_chat_command_updated',
-                         actor_role=account.role,target_type='builtin_chat_command',target_id=command_key,
-                         before_data=before,after_data=config,source='dashboard')
+        # Keep first saves, all real changes and slot-setting audits. Suppress
+        # only identical repeat saves of an already configured non-slot command.
+        if command_key == 'slot' or not before['configured'] or any(before.get(k) != v for k, v in config.items()):
+            record_audit_log(db,streamer_id=account.streamer_id,action='builtin_chat_command_updated',
+                             actor_role=account.role,target_type='builtin_chat_command',target_id=command_key,
+                             before_data=before,after_data=config,source='dashboard')
         db.commit()
-        return {'command': pack_builtin(load_builtin_commands(db, account.streamer_id)[command_key], account.role)}
+        return {'command': pack_for_account(load_builtin_commands(db, account.streamer_id)[command_key], account, db)}
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400,str(exc)) from exc

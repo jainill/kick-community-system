@@ -1,7 +1,9 @@
+import { prepareGiveawayReel, startVerifiedReel, REEL_DURATION_MS, REEL_HOLD_MS, type ReelResult } from "./components/giveawayReel";
+import { uiConfirm, uiPrompt, uiAlert } from "./components/UiDialog";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, lazy, Suspense, type FormEvent } from "react";
 import ActiveNotificationMessage, { GIVEAWAY_DEFAULT } from "./components/ActiveNotificationMessage";
-import { LayoutDashboard, UsersRound, Gift, Coins, ListOrdered, Dices, Trophy, Bot, Settings2, ScrollText, RadioTower, ShieldCheck } from "lucide-react";
+import { LayoutDashboard, UsersRound, Gift, Coins, ListOrdered, Dices, Trophy, Bot, Settings2, ScrollText, ShieldCheck, Network, Database, UserCog, SlidersHorizontal, RefreshCw, Pause, Play, Ban, RotateCcw, X } from "lucide-react";
 import {
   api,
   platformLogin,
@@ -19,6 +21,8 @@ import {
   getMembers,
   updateMember,
   getGiveawayHistory,
+  getGiveawayPrizeHistory,
+  type GiveawayPrize,
   getGiveawayWinnerClaims,
   getGiveawayNotificationSettings,
   getGiveawayDiscordChannels,
@@ -29,6 +33,7 @@ import {
   setGiveawayNotificationSettings,
   confirmGiveawayPayout,
   overrideExpiredGiveawayClaim,
+  dismissExpiredGiveawayClaim,
   type GiveawayClaim,
   getActiveGiveaway,
   getGiveawayEntries,
@@ -37,7 +42,6 @@ import {
   deleteCompletedGiveaway,
   type GiveawayEntry,
   startGiveaway,
-  endGiveaway,
   drawGiveawayWinner,
   rerollGiveawayWinner,
   setGiveawayPaused,
@@ -48,25 +52,61 @@ import {
   type DashboardOverview,
   type Streamer,
 } from "./services/api";
-import PointsShopPage from "./components/PointsShopPage";
-import SlotQueuePage from "./components/SlotQueuePage";
 import KickConnectionPanel from "./components/KickConnectionPanel";
 import SlotCallNotificationSettings from "./components/SlotCallNotificationSettings";
+import EconomyNotificationSettings from "./components/EconomyNotificationSettings";
 import LiveKickChat from "./components/LiveKickChat";
-import ChatCommandsPage from "./components/ChatCommandsPage";
-import AuditLogsPage from "./components/AuditLogsPage";
 import StreamerOnboarding from "./components/StreamerOnboarding";
+import PlatformNotice from "./components/PlatformNotice";
 import ConfigurationTransfer from "./components/ConfigurationTransfer";
-import HuntsTournamentsPage, { StreamOverlay } from "./components/HuntsTournamentsPage";
-import TeamManagementPage from "./components/TeamManagementPage";
-import HuntPredictionsPage, { PredictionChannelSettings } from "./components/HuntPredictionsPage";
 import "./batch7.css";
 import "./index.css";
+import "./components/platform-control.css";
+import "./noir-volt.css";
+import AnimatedValue from "./components/AnimatedValue";
+import { isRoutineAudit } from "./components/auditPresentation";
+import MessagePreview from "./components/MessagePreview";
+
+const PointsShopPage = lazy(() => import("./components/PointsShopPage"));
+const SlotQueuePage = lazy(() => import("./components/SlotQueuePage"));
+const ChatCommandsPage = lazy(() => import("./components/ChatCommandsPage"));
+const AuditLogsPage = lazy(() => import("./components/AuditLogsPage"));
+const HuntsTournamentsPage = lazy(() => import("./components/HuntsTournamentsPage"));
+const ObsStudio = lazy(() => import("./components/ObsOverlays"));
+const ObsOutput = lazy(() => import("./components/ObsOverlays").then(m=>({default:m.ObsOutput})));
+const StreamOverlay = lazy(() => import("./components/HuntsTournamentsPage").then(m=>({default:m.StreamOverlay})));
+const TeamManagementPage = lazy(() => import("./components/TeamManagementPage"));
+const HuntPredictionsPage = lazy(() => import("./components/HuntPredictionsPage"));
+const PredictionChannelSettings = lazy(() => import("./components/HuntPredictionsPage").then(m=>({default:m.PredictionChannelSettings})));
+const PlatformControl = lazy(() => import("./components/PlatformControl"));
+const PlatformOperations = lazy(() => import("./components/PlatformOperations"));
+const ownerNav = [
+  {page:"owner-control",label:"Control Center",icon:SlidersHorizontal},
+  {page:"streamers",label:"Streamers",icon:UsersRound},
+  {page:"owner-services",label:"Streamer controls",icon:Settings2},
+  {page:"owner-community",label:"Community",icon:UsersRound},
+  {page:"owner-staff",label:"Staff management",icon:UserCog},
+  {page:"owner-security",label:"Security Center",icon:ShieldCheck},
+  {page:"owner-network",label:"Network Intelligence",icon:Network},
+  {page:"audit-logs",label:"Audit Logs",icon:ScrollText},
+  {page:"owner-backups",label:"Backup & Recovery",icon:Database},
+  {page:"owner-settings",label:"Platform Settings",icon:Settings2},
+] as const;
 
 type LoginMode = "platform" | "streamer";
+const surfaceValue=import.meta.env.VITE_KCMS_SURFACE;
+const fixedSurface:LoginMode|null=surfaceValue==="platform"||surfaceValue==="streamer"?surfaceValue:null;
 type Page =
   | "overview"
   | "streamers"
+  | "owner-control"
+  | "owner-services"
+  | "owner-community"
+  | "owner-staff"
+  | "owner-security"
+  | "owner-network"
+  | "owner-backups"
+  | "owner-settings"
   | "audit-logs"
   | "community"
   | "giveaways"
@@ -77,7 +117,8 @@ type Page =
   | "commands"
   | "bonus-hunts"
   | "predictions"
-  | "tournaments";
+  | "tournaments"
+  | "obs-overlays";
 
 type Session = {
   mode: LoginMode;
@@ -85,8 +126,9 @@ type Session = {
 };
 
 function App() {
-  if (new URLSearchParams(window.location.search).has("overlay")) return <StreamOverlay />;
-  const [mode, setMode] = useState<LoginMode>("streamer");
+  if (fixedSurface!=="platform" && new URLSearchParams(window.location.search).has("kcms-overlay")) return <Suspense fallback={null}><ObsOutput /></Suspense>;
+  if (fixedSurface!=="platform" && new URLSearchParams(window.location.search).has("overlay")) return <Suspense fallback={<p role="status">Loading overlay…</p>}><StreamOverlay /></Suspense>;
+  const [mode, setMode] = useState<LoginMode>(fixedSurface||"streamer");
   const [session, setSession] = useState<Session | null>(null);
   const [restoringSession, setRestoringSession] = useState(true);
   const [username, setUsername] = useState("");
@@ -96,9 +138,9 @@ function App() {
   const [error, setError] = useState("");
 
   const [page, setPage] = useState<Page>("overview");
+  const [showRoutineActivity,setShowRoutineActivity]=useState(false);
   const [settingsSection,setSettingsSection]=useState("profile");
-  const [classicSettings,setClassicSettings]=useState(()=>{try{return localStorage.getItem("kcms-settings-layout")==="classic";}catch{return false;}});
-  function toggleSettingsLayout(){const next=!classicSettings;setClassicSettings(next);try{localStorage.setItem("kcms-settings-layout",next?"classic":"sections");}catch{/* UI preference only */}}
+  useEffect(()=>{if(settingsSection==="backup"&&session?.data?.account?.role!=="owner")setSettingsSection("profile");},[session,settingsSection]);
   const [streamers, setStreamers] = useState<Streamer[]>([]);
   const [loadingStreamers, setLoadingStreamers] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
@@ -124,12 +166,26 @@ function App() {
   const [historyEntriesId, setHistoryEntriesId] = useState<number | null>(null);
   const [historyEntries, setHistoryEntries] = useState<GiveawayEntry[]>([]);
   const [giveawayActionBusy, setGiveawayActionBusy] = useState(false);
-  const [giveawayWinnerCount, setGiveawayWinnerCount] = useState(1);
+  const [prizeHistory,setPrizeHistory]=useState<GiveawayPrize[]>([]);
+  const [prizeTotal,setPrizeTotal]=useState(0);
+  const [prizeOffset,setPrizeOffset]=useState(0);
+  const [archiveExpanded,setArchiveExpanded]=useState(false);
+  const keywordDirty=useRef(false);
+  const pendingDraw=useRef<{id:number;reroll:boolean;key:string;previous:number}|null>(null);
   const [winnerClaims, setWinnerClaims] = useState<GiveawayClaim[]>([]);
   const [payoutAmounts, setPayoutAmounts] = useState<Record<string,string>>({});
   const [payoutUnits, setPayoutUnits] = useState<Record<string,string>>({});
-  const [winnerReveal, setWinnerReveal] = useState<{label:string; until:number} | null>(null);
+  const drawLock = useRef(false);
+  const activeRevealId = useRef<number | null>(null);
+  const reelTrackRef = useRef<HTMLDivElement>(null);
+  const sessionEpoch = useRef(0);
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const [revealedGiveawayId,setRevealedGiveawayId]=useState<number|null>(null);
+  const [drawSnapshot, setDrawSnapshot] = useState<{claimKeys:Set<string>;history:Giveaway[]} | null>(null);
+  const [winnerReveal, setWinnerReveal] = useState<ReelResult | null>(null);
   const [revealedWinners, setRevealedWinners] = useState("");
+  const visibleWinnerClaims = drawSnapshot ? winnerClaims.filter(c => drawSnapshot.claimKeys.has(`${c.draw_id}:${c.user_id}`)) : winnerClaims;
+  const visibleGiveaways = drawSnapshot ? drawSnapshot.history : giveaways;
   const [giveawayDiscordChannel, setGiveawayDiscordChannel] = useState("");
   const [giveawayMessageTemplate,setGiveawayMessageTemplate] = useState("");
   const [savedGiveawayTemplate,setSavedGiveawayTemplate] = useState<string|null>(null);
@@ -201,6 +257,21 @@ function App() {
   }
 
 
+  async function handleDeleteMember(member: Member) {
+    if (!await uiConfirm(`Delete ${member.kick_username || "this member"}? Only this member's balance and pending slot requests will be removed. Historical records and all other members will be preserved. This Discord account can register again.`)) return;
+    setSavingMember(true);
+    setDashboardError("");
+    try {
+      await api.delete(`/users/${member.id}`, { params: { confirm: true } });
+      setEditingMember(null);
+      await loadMembers();
+    } catch (err: any) {
+      setDashboardError(err.response?.data?.detail || "Could not delete member.");
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
   async function handleSaveMember() {
     if (!editingMember) return;
 
@@ -231,15 +302,18 @@ function App() {
     setDashboardError("");
 
     try {
-      const [history, active] = await Promise.all([
-        getGiveawayHistory(),
+      const [history, active, prizes] = await Promise.all([
+        getGiveawayHistory(archiveExpanded),
         getActiveGiveaway(),
+        getGiveawayPrizeHistory(prizeOffset),
       ]);
       const entries = active.active && active.giveaway
         ? await getGiveawayEntries(active.giveaway.id)
         : null;
       if (requestId !== giveawayLoadId.current) return;
       setGiveaways(history.giveaways || []);
+      setPrizeHistory(prizes.records || []);setPrizeTotal(prizes.total || 0);
+      if(!keywordDirty.current)setGiveawayKeyword(active.giveaway?.keyword || active.saved_keyword || history.giveaways?.[0]?.keyword || "");
       setActiveGiveaway(active.active ? active.giveaway : null);
       setGiveawayEntries(entries?.entries || []);
       const claims = await getGiveawayWinnerClaims();
@@ -258,15 +332,18 @@ function App() {
     refreshBusy.current = true;
     const requestId = ++giveawayLoadId.current;
     try {
-      const [history, active] = await Promise.all([
-        getGiveawayHistory(),
+      const [history, active, prizes] = await Promise.all([
+        getGiveawayHistory(archiveExpanded),
         getActiveGiveaway(),
+        getGiveawayPrizeHistory(prizeOffset),
       ]);
       const entries = active.active && active.giveaway
         ? await getGiveawayEntries(active.giveaway.id)
         : null;
       if (requestId !== giveawayLoadId.current) return;
       setGiveaways(history.giveaways || []);
+      setPrizeHistory(prizes.records || []);setPrizeTotal(prizes.total || 0);
+      if(!keywordDirty.current)setGiveawayKeyword(active.giveaway?.keyword || active.saved_keyword || history.giveaways?.[0]?.keyword || "");
       setActiveGiveaway(active.active ? active.giveaway : null);
       setGiveawayEntries(entries?.entries || []);
       const claims = await getGiveawayWinnerClaims();
@@ -275,11 +352,14 @@ function App() {
       console.error("Giveaway live refresh failed", err);
     } finally {
       refreshBusy.current = false;
+      if (requestId === giveawayLoadId.current) setLoadingGiveaways(false);
     }
   }
 
+  useEffect(()=>{if(session?.mode==="streamer" && page==="giveaways" && historyExpanded)void loadGiveaways();},[prizeOffset,historyExpanded,archiveExpanded]);
+
   async function handleRemoveGiveawayEntry(giveawayId: number, entry: GiveawayEntry) {
-    if (!window.confirm(`Remove ${entry.kick_username} from this giveaway? They can re-enter while entries remain open.`)) return;
+    if (!await uiConfirm(`Remove ${entry.kick_username} from this giveaway? They can re-enter while entries remain open.`)) return;
     setGiveawayActionBusy(true);
     try {
       await removeGiveawayEntry(giveawayId, entry.id);
@@ -292,10 +372,11 @@ function App() {
   }
 
   async function handleClearGiveawayEntries(giveawayId: number) {
-    if (!window.confirm("Remove ALL participants from this active giveaway? This cannot be undone.")) return;
+    if (drawLock.current || !await uiConfirm("Clear the current participant queue? The keyword, previous draws and prize records will be retained.")) return;
     setGiveawayActionBusy(true);
     try {
       await clearGiveawayEntries(giveawayId);
+      setRevealedWinners("");setRevealedGiveawayId(null);
       await loadGiveaways();
     } catch (err: any) {
       setDashboardError(err.response?.data?.detail || "Could not clear giveaway entries.");
@@ -306,7 +387,7 @@ function App() {
 
   async function handleDeleteCompletedGiveaway(giveaway: Giveaway) {
     if (giveaway.is_active) return;
-    if (!window.confirm(`Remove completed giveaway "${giveaway.keyword}" from dashboard history? Its winner, payout, and audit records will be retained.`)) return;
+    if (!await uiConfirm(`Remove completed giveaway "${giveaway.keyword}" from dashboard history? Its winner, payout, and audit records will be retained.`)) return;
     setGiveawayActionBusy(true);
     try {
       await deleteCompletedGiveaway(giveaway.id);
@@ -338,34 +419,22 @@ function App() {
   }
 
   async function handleStartGiveaway() {
-    if (!giveawayKeyword.trim()) return;
+    if (!giveawayKeyword.trim() || drawLock.current || pendingDraw.current) return;
 
     setSavingGiveaway(true);
     setDashboardError("");
 
     try {
       await startGiveaway(giveawayKeyword.trim());
-      setGiveawayKeyword("");
+      setRevealedWinners("");setRevealedGiveawayId(null);
+      keywordDirty.current=false;
       await loadGiveaways();
     } catch (err: any) {
       setDashboardError(
-        err.response?.data?.detail || "Could not start giveaway."
+        err.response?.data?.detail || "Could not save giveaway keyword."
       );
     } finally {
       setSavingGiveaway(false);
-    }
-  }
-
-  async function handleEndGiveaway(id: number) {
-    if (!window.confirm("End this giveaway and stop accepting entries? Previous winner and payout records will remain saved.")) return;
-
-    try {
-      await endGiveaway(id);
-      await loadGiveaways();
-    } catch (err: any) {
-      setDashboardError(
-        err.response?.data?.detail || "Could not end giveaway."
-      );
     }
   }
 
@@ -380,7 +449,7 @@ function App() {
   }
 
   async function handleExcludeEntry(id: number, entry: GiveawayEntry) {
-    if (!window.confirm(`Exclude ${entry.kick_username} from this giveaway?`)) return;
+    if (!await uiConfirm(`Exclude ${entry.kick_username} from this giveaway?`)) return;
     setGiveawayActionBusy(true);
     try {
       await excludeGiveawayEntry(id, entry.id);
@@ -406,24 +475,58 @@ function App() {
     const timer = window.setInterval(() => {
       const now = Date.now();
       setCountdownNow(now);
-      setWinnerReveal((old) => {
-        if (old && old.until <= now) { setRevealedWinners(old.label); return null; }
-        return old;
-      });
+
     }, 250);
     return () => window.clearInterval(timer);
   }, [session, page]);
 
+  function finishGiveawayReveal(reveal: ReelResult) {
+    if (activeRevealId.current !== reveal.drawId) return;
+    activeRevealId.current = null;
+    setRevealedWinners(reveal.label);
+    setRevealedGiveawayId(reveal.giveawayId);
+    setWinnerReveal(null);
+    setDrawSnapshot(null);
+    drawLock.current = false;
+  }
+
+  useLayoutEffect(() => {
+    if (!winnerReveal) return;
+    const reveal = winnerReveal;
+    if (page === "giveaways" && reelTrackRef.current) {
+      // Do not reveal from an unrelated timer or an old CSS animationend event.
+      // The actual landing row is centered and held before revealing the result.
+      return startVerifiedReel(reelTrackRef.current, () => finishGiveawayReveal(reveal));
+    }
+    // No on-screen reel (navigation away): finish the recorded result without a fake animation.
+    const timer = window.setTimeout(() => finishGiveawayReveal(reveal), REEL_DURATION_MS + REEL_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [winnerReveal, page]);
+
   async function handleOverrideExpiredClaim(claim: GiveawayClaim) {
-    const reason = window.prompt(`Winner ${claim.kick_username} did not reply within 30 seconds. Enter a reason to approve manually, or Cancel to reroll.`, "Streamer manually approved expired winner");
+    const reason = await uiPrompt(`Winner ${claim.kick_username} did not reply within 30 seconds. Enter a reason to approve manually, or cancel to keep the claim expired.`, "Streamer manually approved expired winner");
     if (!reason || reason.trim().length < 5) return;
-    if (!window.confirm("Approve this EXPIRED claim without a Kick chat response? This is recorded in the audit log.")) return;
+    if (!await uiConfirm("Approve this EXPIRED claim without a Kick chat response? This is recorded in the audit log.")) return;
     setGiveawayActionBusy(true);
     try {
       await overrideExpiredGiveawayClaim(claim.draw_id, claim.user_id, reason.trim());
       await loadGiveaways();
     } catch (err:any) {
       setDashboardError(err.response?.data?.detail || "Could not manually approve claim.");
+    } finally { setGiveawayActionBusy(false); }
+  }
+
+  async function handleDismissExpiredClaim(claim: GiveawayClaim) {
+    if (giveawayActionBusy) return;
+    if (!await uiConfirm(`Dismiss ${claim.kick_username}'s expired claim without a payout? The draw record will be retained.`)) return;
+    setGiveawayActionBusy(true);
+    try {
+      await dismissExpiredGiveawayClaim(claim.draw_id, claim.user_id);
+      setWinnerClaims(old => old.filter(c => c.draw_id !== claim.draw_id || c.user_id !== claim.user_id));
+      await loadGiveaways();
+      setDashboardError("");
+    } catch (err:any) {
+      setDashboardError(err.response?.data?.detail || "Could not dismiss expired claim.");
     } finally { setGiveawayActionBusy(false); }
   }
 
@@ -434,7 +537,7 @@ function App() {
     if (!amount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       setDashboardError("Enter a positive prize amount."); return;
     }
-    if (!window.confirm(`Record payout of ${amount} ${unit} for ${claim.kick_username}?`)) return;
+    if (!await uiConfirm(`Record payout of ${amount} ${unit} for ${claim.kick_username}?`)) return;
     setGiveawayActionBusy(true);
     try {
       const result = await confirmGiveawayPayout(claim.draw_id, claim.user_id, amount, unit);
@@ -449,43 +552,50 @@ function App() {
     } finally { setGiveawayActionBusy(false); }
   }
 
-  function formatGiveawayWinners(result: any): string {
-    const winners = result?.winners || [{
-      kick_username: result?.winner_kick_username,
-      rainbet_username: result?.winner_rainbet_username,
-    }];
-    return winners.map((winner: any, index: number) =>
-      `${index + 1}. ${winner.kick_username} | Rainbet: ${winner.rainbet_username || "-"}`
-    ).join("\n");
-  }
-
-  async function handleRerollGiveaway(id: number) {
-    if (!window.confirm(`Reroll ${giveawayWinnerCount} winner(s)? Previous winners are excluded.`)) return;
-    setGiveawayActionBusy(true);
+  async function runGiveawayDraw(id:number, reroll:boolean) {
+    if(drawLock.current || giveawayActionBusy || winnerReveal) return;
+    drawLock.current = true;
+    const epoch=sessionEpoch.current;
+    let revealStarted=false;
     try {
-      const result = await rerollGiveawayWinner(id, giveawayWinnerCount);
+      const question=reroll?"Reroll one winner? Previous winners may be selected again.":"Draw one winner? Previous winners may be selected again.";
+      if(!await uiConfirm(question) || epoch!==sessionEpoch.current) return;
+      setGiveawayActionBusy(true);
       setRevealedWinners("");
-      setWinnerReveal({label: formatGiveawayWinners(result.result), until: Date.now() + 3100});
+      setRevealedGiveawayId(null);
+      const count = 1;
+      if(pendingDraw.current && (pendingDraw.current.id!==id || pendingDraw.current.reroll!==reroll)) {
+        setDashboardError("Resolve the previous uncertain draw by retrying it before starting another.");return;
+      }
+      const requestKey=pendingDraw.current?.key || (typeof crypto.randomUUID==="function"?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,"0")).join(""));
+      const previous=pendingDraw.current?.previous ?? (activeGiveaway?.id===id ? activeGiveaway.latest_draw_id : giveaways.find(g=>g.id===id)?.latest_draw_id) ?? 0;
+      pendingDraw.current={id,reroll,key:requestKey,previous};
+      const entrants = (activeGiveaway?.id === id ? giveawayEntries : historyEntriesId === id ? historyEntries : [])
+        .filter(entry => !entry.excluded && entry.user_id != null).map(entry => entry.kick_username);
+      setDrawSnapshot({claimKeys:new Set(winnerClaims.map(c=>`${c.draw_id}:${c.user_id}`)),history:giveaways});
+      const result=await (reroll?rerollGiveawayWinner(id,count,requestKey,previous):drawGiveawayWinner(id,count,requestKey,previous));
+      if(epoch!==sessionEpoch.current)return;
+      const reveal = prepareGiveawayReel(result.result, id, count, entrants);
+      pendingDraw.current=null;
+      activeRevealId.current = reveal.drawId;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        finishGiveawayReveal(reveal);
+      } else {
+        setWinnerReveal(reveal);
+      }
+      revealStarted=true;
       await loadGiveaways();
-    } catch (err: any) {
-      setDashboardError(err.response?.data?.detail || "Could not reroll giveaway.");
-    } finally { setGiveawayActionBusy(false); }
-  }
-
-  async function handleDrawGiveaway(id: number) {
-    if (!window.confirm("Draw the next winner round? Previously selected winners are excluded.")) return;
-
-    try {
-      const result = await drawGiveawayWinner(id, giveawayWinnerCount);
-      await loadGiveaways();
-      setRevealedWinners("");
-      setWinnerReveal({label: formatGiveawayWinners(result.result), until: Date.now() + 3100});
-    } catch (err: any) {
-      setDashboardError(
-        err.response?.data?.detail || "Could not draw giveaway winner."
-      );
+    } catch(err:any) {
+      if(epoch===sessionEpoch.current && [400,401,403,404,409,422].includes(err.response?.status))pendingDraw.current=null;
+      if(epoch===sessionEpoch.current)setDashboardError(err.response?.data?.detail || (err instanceof Error && err.message.startsWith("The server draw result") ? err.message : "Draw request failed. Check giveaway history before trying again; the server may have recorded the draw."));
+    } finally {
+      if(epoch===sessionEpoch.current){setGiveawayActionBusy(false);
+      if(!revealStarted){setDrawSnapshot(null);drawLock.current=false;}}
     }
   }
+  async function handleRerollGiveaway(id:number){await runGiveawayDraw(id,true);}
+  async function handleDrawGiveaway(id:number){await runGiveawayDraw(id,false);}
+  useEffect(()=>{const el=mainScrollRef.current;if(!el)return;el.scrollTop=0;const target=el.querySelector(".welcome")||el.querySelector(".topbar");if(target && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)target.animate([{opacity:.75},{opacity:1}],{duration:400,easing:"cubic-bezier(.22,1,.36,1)"});},[page,session?.mode]);
   // Store only the selected account type, never credentials or session tokens.
   function rememberMode(value: LoginMode | null) {
     try {
@@ -493,7 +603,15 @@ function App() {
       else localStorage.removeItem("kcms.loginMode");
     } catch { /* Cookie authentication remains authoritative. */ }
   }
+  function resetGiveawayView(){
+    sessionEpoch.current++; giveawayLoadId.current++; drawLock.current=false; activeRevealId.current=null;
+    setGiveawayActionBusy(false);setDrawSnapshot(null);setWinnerReveal(null);setRevealedWinners("");setRevealedGiveawayId(null);
+    keywordDirty.current=false;pendingDraw.current=null;setGiveawayKeyword("");setPrizeHistory([]);setPrizeTotal(0);setPrizeOffset(0);setArchiveExpanded(false);setHistoryExpanded(false);
+    setGiveaways([]);setActiveGiveaway(null);setGiveawayEntries([]);setWinnerClaims([]);setHistoryEntries([]);setHistoryEntriesId(null);setPayoutAmounts({});setPayoutUnits({});
+  }
   function activateSession(selectedMode: LoginMode, data: any) {
+    if(fixedSurface && selectedMode!==fixedSurface)throw new Error("Incorrect workspace.");
+    resetGiveawayView();
     overviewTenantRef.current = selectedMode === "streamer" ? data.streamer.id : null;
     setOverview(null);
     setLoadingOverview(selectedMode === "streamer");
@@ -504,7 +622,7 @@ function App() {
     setSession({ mode: selectedMode, data });
     const tabs: string[] = selectedMode === "streamer" ? (data.account?.tab_permissions || []) : [];
     const firstTab = (["overview", "community", "giveaways", "slot-queue", "bonus-hunts", "predictions", "tournaments", "points-shop", "commands", "settings", "audit-logs"] as Page[]).find(t => tabs.includes(t));
-    setPage(selectedMode === "platform" || data.account?.role === "owner" ? "overview" : (firstTab || "overview"));
+    setPage(selectedMode === "platform" ? "overview" : (firstTab || "overview"));
     rememberMode(selectedMode);
   }
   useEffect(() => {
@@ -514,6 +632,7 @@ function App() {
       try { saved = localStorage.getItem("kcms.loginMode"); } catch { /* unavailable */ }
       try {
         if (saved !== "platform" && saved !== "streamer") return;
+        if (fixedSurface && saved!==fixedSurface) return;
         const response = await api.get(saved === "platform" ? "/platform/auth/me" : "/auth/me");
         if (!cancelled) activateSession(saved, response.data);
       } catch (err: any) {
@@ -534,11 +653,11 @@ function App() {
 
     try {
       const data =
-        mode === "platform"
+        (fixedSurface || mode) === "platform"
           ? await platformLogin(username, password)
           : await streamerLogin(streamerSlug, username, password);
 
-      activateSession(mode, data);
+      activateSession(fixedSurface || mode, data);
       setPassword("");
     } catch (err: any) {
       setError(
@@ -559,11 +678,12 @@ function App() {
       }
     } catch {
       setDashboardError("Logout request failed. Please retry.");
-      window.alert("Logout failed. Please retry before leaving this device.");
+      await uiAlert("Logout failed. Please retry before leaving this device.");
       return;
     }
     {
       rememberMode(null);
+      resetGiveawayView();
       overviewTenantRef.current = null;
       setOverview(null);
       setLoadingOverview(false);
@@ -600,7 +720,7 @@ function App() {
   }, [session]);
   useEffect(() => {
     if (session?.mode === "streamer" &&
-        (session.data?.account?.role === "owner" || session.data?.account?.tab_permissions?.includes("overview"))) {
+        session.data?.account?.tab_permissions?.includes("overview")) {
       void loadDashboardOverview(session.data.streamer.id);
     }
   }, [session]);
@@ -646,7 +766,7 @@ function App() {
   }, [session, page]);
 
   async function handleClearOverviewActivity() {
-    if (!window.confirm("Clear visible activity in Overview? The audit log is preserved.")) return;
+    if (!await uiConfirm("Clear visible activity in Overview? The audit log is preserved.")) return;
     try {
       await clearOverviewActivity();
       setOverview(await getDashboardOverview());
@@ -657,7 +777,7 @@ function App() {
   }
 
   async function handleClearGiveawayDeliveryStatus() {
-    if (!window.confirm("Clear visible Discord giveaway delivery status? Pending messages will still be delivered.")) return;
+    if (!await uiConfirm("Clear visible Discord giveaway delivery status? Pending messages will still be delivered.")) return;
     try {
       await clearGiveawayDeliveryStatus();
       setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
@@ -668,7 +788,7 @@ function App() {
   }
 
   async function handleRetryGiveawayNotification(id: number) {
-    if (!window.confirm("Retry this failed Discord notification? Ensure the bot has channel permissions first.")) return;
+    if (!await uiConfirm("Retry this failed Discord notification? Ensure the bot has channel permissions first.")) return;
     try {
       await retryGiveawayNotification(id);
       setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
@@ -681,7 +801,7 @@ function App() {
     try {
       const result = await queueGiveawayDiscordTest();
       setDashboardError("");
-      alert(`Test queued (#${result.delivery_id}). Check Delivery Status after the bot processes it.`);
+      await uiAlert(`Test queued (#${result.delivery_id}). Check Delivery Status after the bot processes it.`);
       setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []);
     } catch (err:any) {
       setDashboardError(err.response?.data?.detail || "Discord test could not be queued.");
@@ -696,7 +816,7 @@ function App() {
       await setGiveawayNotificationSettings(giveawayDiscordChannel.trim(), giveawayMessageTemplate);
       setSavedGiveawayTemplate(giveawayMessageTemplate.trim());
       setDashboardError("");
-      alert("Giveaway notification channel saved.");
+      await uiAlert("Giveaway notification channel saved.");
     } catch (err:any) {
       const detail = err.response?.data?.detail;
       setDashboardError(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((item:any)=>String(item?.msg || "Invalid input")).join("; ") : "Unable to configure Discord winner announcements.");
@@ -746,7 +866,7 @@ function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [session, page, editingMember, memberSearch, memberStatus]);
+  }, [session, page, editingMember, memberSearch, memberStatus, prizeOffset, archiveExpanded]);
 
   async function handleCreateStreamer(event: FormEvent) {
     event.preventDefault();
@@ -777,7 +897,7 @@ function App() {
       setShowCreateForm(false);
       await loadStreamers();
 
-      alert(
+      await uiAlert(
         `Streamer created successfully!\nStreamer: ${result.streamer.name}\nOwner username: ${result.owner.username}`
       );
     } catch (err: any) {
@@ -793,7 +913,7 @@ function App() {
   async function handleStatusChange(streamer: Streamer) {
     const action = streamer.is_active ? "suspend" : "activate";
 
-    const confirmed = window.confirm(
+    const confirmed = await uiConfirm(
       `Are you sure you want to ${action} ${streamer.name}?`
     );
 
@@ -845,7 +965,7 @@ function App() {
   // Never render a stale protected section after account changes.
   // API checks remain authoritative; this is only navigation hygiene.
   const staffCan = (tab: string) => session?.mode === "streamer" &&
-    (session.data?.account?.role === "owner" || (session.data?.account?.tab_permissions || []).includes(tab));
+    (session.data?.account?.tab_permissions || []).includes(tab);
 
   if (restoringSession) return <div className="content-card" role="status">Checking your session...</div>;
 
@@ -854,6 +974,7 @@ function App() {
     const visibleOverview = session.mode === "streamer" &&
       overview?.streamer.id === session.data?.streamer?.id ? overview : null;
 
+    const overviewActivity=(visibleOverview?.recent_activity??[]).filter(event=>showRoutineActivity||!isRoutineAudit(event.action));
     const activeCount = streamers.filter(
       (streamer) => streamer.is_active
     ).length;
@@ -867,7 +988,7 @@ function App() {
           <div className="sidebar-label">WORKSPACE</div>
           {(platform || staffCan("overview")) && <button className={`nav-item ${page === "overview" ? "active" : ""}`} onClick={() => {setPage("overview");setSelectedStreamer(null);}}><LayoutDashboard size={18} aria-hidden="true"/> Overview</button>}
           {platform ? (
-            <button className={`nav-item ${page === "streamers" ? "active" : ""}`} onClick={() => {setPage("streamers");setSelectedStreamer(null);}}><UsersRound size={18} aria-hidden="true"/> Streamers</button>
+            <>{ownerNav.map((item,i)=><div key={item.page} className="nv-nav-group-item">{i===3&&<div className="sidebar-label">MANAGEMENT</div>}{i===5&&<div className="sidebar-label">SECURITY &amp; MONITORING</div>}{i===8&&<div className="sidebar-label">SYSTEM</div>}<button className={`nav-item ${page===item.page?"active":""}`} aria-current={page===item.page?"page":undefined} aria-label={item.label} title={item.label} onClick={()=>{setPage(item.page);setSelectedStreamer(null);}}><item.icon size={18} aria-hidden="true"/>{item.label}</button></div>)}</>
           ) : <>
             {staffCan("community") && <button className={`nav-item ${page === "community" ? "active" : ""}`} onClick={() => setPage("community")}><UsersRound size={18} aria-hidden="true"/> Community</button>}
             {staffCan("giveaways") && <button className={`nav-item ${page === "giveaways" ? "active" : ""}`} onClick={() => setPage("giveaways")}><Gift size={18} aria-hidden="true"/> Giveaways</button>}
@@ -878,25 +999,24 @@ function App() {
             {staffCan("tournaments") && <button className={`nav-item ${page === "tournaments" ? "active" : ""}`} onClick={() => setPage("tournaments")}><Trophy size={18} aria-hidden="true"/> Tournaments</button>}
             {staffCan("commands") && <button className={`nav-item ${page === "commands" ? "active" : ""}`} onClick={() => setPage("commands")}><Bot size={18} aria-hidden="true"/> Commands &amp; Timers</button>}
             {session.data?.account?.role === "owner" && <button className={`nav-item ${page === "team" ? "active" : ""}`} onClick={() => setPage("team")}><ShieldCheck size={18} aria-hidden="true"/> Team Management</button>}
+            {session.data?.account?.role === "owner" && <button className={`nav-item ${page === "obs-overlays" ? "active" : ""}`} onClick={() => setPage("obs-overlays")}><LayoutDashboard size={18} aria-hidden="true"/> OBS Overlays</button>}
             {staffCan("settings") && <button className={`nav-item ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}><Settings2 size={18} aria-hidden="true"/> Settings</button>}
           </>}
-          {(platform || staffCan("audit-logs")) && <button className={`nav-item ${page === "audit-logs" ? "active" : ""}`} onClick={() => setPage("audit-logs")}><ScrollText size={18} aria-hidden="true"/> Audit Logs</button>}
-          {platform && <div className="kcms-sidebar-mode"><RadioTower size={14}/> Platform administration</div>}
+          {(!platform && staffCan("audit-logs")) && <button className={`nav-item ${page === "audit-logs" ? "active" : ""}`} onClick={() => setPage("audit-logs")}><ScrollText size={18} aria-hidden="true"/> Audit Logs</button>}
+
           <button className="logout-button" onClick={handleLogout}>Log out</button>
         </aside>
 
         <div className="kcms-live-layout kcms-platform-layout">
-        <section className={`main-content kcms-page-${page} ${platform ? "kcms-mode-platform" : "kcms-mode-streamer"} ${["giveaways", "bonus-hunts", "tournaments"].includes(page) ? "" : "kcms-clean-layout"}`}>
+        <section ref={mainScrollRef} className={`main-content kcms-page-${page} ${platform ? "kcms-mode-platform" : "kcms-mode-streamer"} ${["giveaways", "bonus-hunts", "tournaments"].includes(page) ? "" : "kcms-clean-layout"}`}>
           <header className="topbar">
             <div>
               <div className="eyebrow">
                 WORKSPACE / {page.toUpperCase()}
               </div>
               <h1>
-              {page === "audit-logs" ? "Audit Logs" : platform
-                ? page === "streamers"
-                  ? "Streamer Management"
-                  : "Platform Overview"
+              {platform ? (ownerNav.find(item=>item.page===page)?.label || "Platform Overview") : page === "audit-logs" ? "Audit Logs"
+                : page === "obs-overlays" ? "OBS Overlay Studio"
                 : page === "predictions" ? "Discord Predictions"
                 : page === "bonus-hunts" ? "Bonus Hunt Management"
                   : page === "tournaments" ? "Tournament Management"
@@ -934,6 +1054,10 @@ function App() {
             </div>
           )}
 
+          <Suspense fallback={<div className="content-card" role="status">Loading workspace…</div>}>
+          {!platform && session.data?.streamer?.id && <PlatformNotice key={session.data.streamer.id} streamerId={Number(session.data.streamer.id)}/> }
+          {platform && (page==="owner-control"||page==="owner-backups"||page==="owner-settings") && <Suspense fallback={<p role="status">Loading platform workspace…</p>}><div className="content-card kcms-owner-control nv-owner-workspace"><PlatformOperations key={page} selected={null} scope={page==="owner-control"?"platform":page==="owner-backups"?"backups":"settings"} onChanged={()=>{}}/></div></Suspense>}
+          {platform && (page==="owner-services"||page==="owner-community"||page==="owner-staff"||page==="owner-security"||page==="owner-network") && <Suspense fallback={<p role="status">Loading restricted workspace…</p>}><PlatformControl key={page} workspace={page==="owner-services"?"streamer":page==="owner-community"?"community":page==="owner-staff"?"staff":page==="owner-security"?"security":"network"}/></Suspense>}
           {platform && page === "overview" && (
             <>
               <div className="welcome">
@@ -947,19 +1071,19 @@ function App() {
               <div className="stat-grid">
                 <div className="stat-card">
                   <span>Streamer Accounts</span>
-                  <strong>{loadingStreamers ? "..." : streamers.length}</strong>
+                  <strong><AnimatedValue value={loadingStreamers?null:streamers.length}/></strong>
                   <small>Total registered streamers</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Active Services</span>
-                  <strong>{loadingStreamers ? "..." : activeCount}</strong>
+                  <strong><AnimatedValue value={loadingStreamers?null:activeCount}/></strong>
                   <small>Currently active</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Suspended Services</span>
-                  <strong>{loadingStreamers ? "..." : suspendedCount}</strong>
+                  <strong><AnimatedValue value={loadingStreamers?null:suspendedCount}/></strong>
                   <small>Currently suspended</small>
                 </div>
               </div>
@@ -1119,7 +1243,7 @@ function App() {
                     </div>
 
                     <button
-                      className="action-button"
+                      className="action-button nv-form-submit"
                       type="submit"
                       disabled={savingStreamer}
                     >
@@ -1174,7 +1298,7 @@ function App() {
                             <td>
                               <div className="table-actions">
                                 <button
-                                  className="secondary-button"
+                                  className="nv-neutral-button"
                                   onClick={() => openStreamerDetails(streamer.id)}
                                 >
                                   Details
@@ -1196,11 +1320,11 @@ function App() {
               </div>
 
               {selectedStreamer && (
-                <div className="content-card detail-card">
+                <div className="content-card detail-card nv-streamer-details">
                   <div className="section-heading">
                     <h3>Streamer Details</h3>
                     <button
-                      className="secondary-button"
+                      className="nv-neutral-button"
                       onClick={() => setSelectedStreamer(null)}
                     >
                       Close
@@ -1222,7 +1346,7 @@ function App() {
                         </div>
                         <div>
                           <small>Service Status</small>
-                          <strong>
+                          <strong className={`status ${selectedStreamer.streamer.is_active ? "active-status" : "suspended-status"}`}>
                             {selectedStreamer.streamer.is_active ? "Active" : "Suspended"}
                           </strong>
                         </div>
@@ -1239,10 +1363,10 @@ function App() {
                           const url=URL.createObjectURL(response.data);
                           const link=document.createElement("a"); link.href=url; link.download=`kcms-community-${id}.csv`; link.click();
                           window.setTimeout(()=>URL.revokeObjectURL(url),1000);
-                        } catch { window.alert("Community export failed. Check platform access or export limit."); }
+                        } catch { await uiAlert("Community export failed. Check platform access or export limit."); }
                       }}>Export registered community (CSV)</button>
                       <h3>Dashboard Accounts</h3>
-                      <div className="kcms-bounded-list" role="region" aria-label="Dashboard accounts" tabIndex={0}>{selectedStreamer.dashboard_accounts?.map((account: any) => (
+                      <div className="kcms-bounded-list nv-detail-list" role="region" aria-label="Dashboard accounts" tabIndex={0}>{selectedStreamer.dashboard_accounts?.map((account: any) => (
                         <div className="streamer-row" key={account.id}>
                           <div>
                             <strong>{account.username}</strong>
@@ -1255,7 +1379,7 @@ function App() {
                       ))}</div>
 
                       <h3>Platform Audit Logs</h3>
-                      <div className="kcms-bounded-list" role="region" aria-label="Platform audit logs" tabIndex={0}>{auditLogs.length === 0 ? (
+                      <div className="kcms-bounded-list nv-detail-list" role="region" aria-label="Platform audit logs" tabIndex={0}>{auditLogs.length === 0 ? (
                         <p>No platform audit logs found.</p>
                       ) : (
                         auditLogs.map((log) => (
@@ -1275,41 +1399,37 @@ function App() {
             </>
           )}
 
-          {!platform && page !== "team" && !staffCan(page) &&
+          {!platform && page !== "team" && !(page === "obs-overlays" && session.data?.account?.role === "owner") && !staffCan(page) &&
             <div className="content-card" role="alert"><h3>Section unavailable</h3><p>This dashboard section is not enabled for your account. Contact your Streamer Owner.</p></div>}
           {!platform && staffCan("overview") && page === "overview" && (
             <>
               <div className="welcome">
                 <div className="eyebrow">COMMUNITY CONTROL CENTER</div>
                 <h2>{session.data?.streamer?.name || "Your community"}</h2>
-                <p>Streamer workspace: {session.data?.streamer?.slug || "unknown"} (ID {session.data?.streamer?.id ?? "?"})</p>
-                <p>
-                  Monitor registrations, rewards, giveaways and recent community activity.
-                </p>
               </div>
 
               <div className="stat-grid">
                 <div className="stat-card">
                   <span>Total Members</span>
-                  <strong>{loadingOverview ? "..." : visibleOverview?.members.total ?? "..."}</strong>
+                  <strong><AnimatedValue value={loadingOverview?null:visibleOverview?.members.total}/></strong>
                   <small>Registered community members</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Approved Members</span>
-                  <strong>{loadingOverview ? "..." : visibleOverview?.members.approved ?? "..."}</strong>
+                  <strong><AnimatedValue value={loadingOverview?null:visibleOverview?.members.approved}/></strong>
                   <small>Approved registrations</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Under Review</span>
-                  <strong>{loadingOverview ? "..." : visibleOverview?.members.review ?? "..."}</strong>
+                  <strong><AnimatedValue value={loadingOverview?null:visibleOverview?.members.review}/></strong>
                   <small>Registrations needing review</small>
                 </div>
 
                 <div className="stat-card">
                   <span>Active Giveaways</span>
-                  <strong>{loadingOverview ? "..." : visibleOverview?.giveaways.active ?? "..."}</strong>
+                  <strong><AnimatedValue value={loadingOverview?null:visibleOverview?.giveaways.active}/></strong>
                   <small>Currently running</small>
                 </div>
               </div>
@@ -1318,9 +1438,7 @@ function App() {
                 <div className="stat-card">
                   <span>Community Points Issued</span>
                   <strong>
-                    {loadingOverview
-                      ? "..."
-                      : (visibleOverview?.points.total_issued ?? 0).toLocaleString()}
+                    <AnimatedValue value={loadingOverview?null:visibleOverview?.points.total_issued??0} group/>
                   </strong>
                   <small>Total lifetime points earned</small>
                 </div>
@@ -1330,7 +1448,7 @@ function App() {
                 <div className="section-heading">
                   <div>
                     <h3>Recent Community Activity</h3>
-                    <p>Latest recorded actions in your workspace.</p>
+                    <p>Latest meaningful recorded actions in your workspace. Routine events remain available.</p><label className="nv-inline-switch"><input type="checkbox" role="switch" checked={showRoutineActivity} onChange={e=>setShowRoutineActivity(e.target.checked)}/><span>Show routine events</span></label>
                   </div>
 
                     <button className="danger-button" onClick={() => void handleClearOverviewActivity()}
@@ -1346,8 +1464,8 @@ function App() {
 
                 <div className="kcms-bounded-list" role="region" aria-label="Recent community activity" tabIndex={0}>{loadingOverview && !visibleOverview ? (
                   <p>Loading community activity...</p>
-                ) : visibleOverview?.recent_activity.length ? (
-                  visibleOverview.recent_activity.map((event) => (
+                ) : overviewActivity.length ? (
+                  overviewActivity.map((event) => (
                     <div className="streamer-row" key={event.id}>
                       <div>
                         <strong>
@@ -1365,7 +1483,7 @@ function App() {
                     </div>
                   ))
                 ) : (
-                  <p>No community activity recorded yet.</p>
+                  <p>{visibleOverview?.recent_activity.length?"No matching activity in the latest records. Enable routine events to see all loaded activity.":"No community activity recorded yet."}</p>
                 )}</div>
               </div>
             </>
@@ -1422,7 +1540,7 @@ function App() {
                     Apply Filters
                   </button>
                   <button
-                    className="secondary-button"
+                    className="nv-neutral-button"
                     onClick={() => {
                       setMemberSearch("");
                       setMemberStatus("");
@@ -1471,11 +1589,17 @@ function App() {
                             </td>
                             <td>
                               <button
-                                className="secondary-button"
+                                className="nv-neutral-button"
                                 onClick={() => setEditingMember({ ...member })}
                               >
                                 Edit
                               </button>
+                              {['owner', 'admin'].includes(session.data?.account?.role) && (
+                                <button type="button" className="danger-button" style={{marginLeft: 8, color: "var(--error)"}}
+                                  disabled={savingMember} onClick={() => handleDeleteMember(member)}>
+                                  Delete
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1549,7 +1673,7 @@ function App() {
                       {savingMember ? "Saving..." : "Save Changes"}
                     </button>
                     <button
-                      className="secondary-button"
+                      className="nv-neutral-button"
                       onClick={() => setEditingMember(null)}
                       disabled={savingMember}
                     >
@@ -1579,7 +1703,7 @@ function App() {
                     Entry Keyword
                     <input
                       value={giveawayKeyword}
-                      onChange={(e) => setGiveawayKeyword(e.target.value)}
+                      onChange={(e) => {keywordDirty.current=true;setGiveawayKeyword(e.target.value);}}
                       maxLength={100}
                       placeholder="Example: !enter"
                     />
@@ -1589,24 +1713,24 @@ function App() {
                 <button
                   className="action-button"
                   onClick={handleStartGiveaway}
-                  disabled={savingGiveaway || !giveawayKeyword.trim()}
+                  disabled={savingGiveaway || giveawayActionBusy || !!winnerReveal || !!pendingDraw.current || !giveawayKeyword.trim()}
                 >
-                  {savingGiveaway ? "Starting..." : "Start Giveaway"}
+                  {savingGiveaway ? "Saving..." : "Save Keyword"}
                 </button>
               </div>
 
               <div className="content-card kcms-gw-active">
-                <div className="section-heading">
+                <div className="section-heading nv-gw-entrants-heading">
                   <div>
                     <h3>Entrants & Entry Controls</h3>
-                    <p>Monitor and manage the active entry pool.</p>
                   </div>
                   <button
-                    className="secondary-button"
+                    className="nv-gw-quiet-button nv-gw-refresh"
+                    aria-label="Refresh giveaway" title="Refresh giveaway"
                     onClick={loadGiveaways}
                     disabled={loadingGiveaways}
                   >
-                    {loadingGiveaways ? "Refreshing..." : "Refresh"}
+                    <RefreshCw size={15} aria-hidden="true"/><span>{loadingGiveaways ? "Refreshing…" : "Refresh"}</span>
                   </button>
                 </div>
 
@@ -1621,77 +1745,46 @@ function App() {
                       </div>
                       <div>
                         <small>Entries</small>
-                        <strong>{activeGiveaway.entry_count}</strong>
+                        <strong><AnimatedValue value={activeGiveaway.entry_count}/></strong>
                       </div>
 
                     </div>
 
-                    <div className="table-actions" style={{ marginTop: 16, alignItems: "center" }}>
+                    {revealedWinners && revealedGiveawayId===activeGiveaway.id && !winnerReveal && !drawSnapshot && <div className="nv-message-preview nv-winner-reveal" role="status"><small>Selected winners</small><div>{revealedWinners}</div></div>}
+                    <div className="nv-gw-entry-state">
                       <strong>Entries: {activeGiveaway.control?.paused ? "Paused" : "Open"}</strong>
-                      <button className="secondary-button" disabled={giveawayActionBusy}
+                      <button className="nv-gw-quiet-button" disabled={giveawayActionBusy}
                         onClick={() => handleToggleGiveawayPaused(activeGiveaway.id, !activeGiveaway.control?.paused)}>
-                        {activeGiveaway.control?.paused ? "Resume Entries" : "Pause Entries"}
+                        {activeGiveaway.control?.paused ? <Play size={14} aria-hidden="true"/> : <Pause size={14} aria-hidden="true"/>}<span>{activeGiveaway.control?.paused ? "Resume Entries" : "Pause Entries"}</span>
                       </button>
 
                     </div>
                     <div className="section-heading" style={{ marginTop: 20 }}>
                       <div>
-                        <h3>Entered Participants ({giveawayEntries.length})</h3>
+                        <h3>Entered Participants (<AnimatedValue value={giveawayEntries.length}/>)</h3>
 
                       </div>
 
                     </div>
-                    {giveawayEntries.length === 0 ? (
-                      <div className="kcms-gw-empty-entries">No entrants yet. Viewers can join through Kick chat.</div>
-                    ) : (
-                      <div className="table-wrapper">
-                        <table className="streamer-table">
-                          <thead>
-                            <tr>
-                              <th>#</th>
-                              <th>Kick Username</th>
-                              <th>Rainbet Username</th>
-                              <th>Entry Time</th>
-                              <th>Action</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {giveawayEntries.map((entry, index) => (
-                              <tr key={entry.id}>
-                                <td>{index + 1}</td>
-                                <td>{entry.kick_username}{entry.excluded ? " (Excluded)" : ""}</td>
-                                <td>{entry.rainbet_username || "-"}</td>
-                                <td>{entry.entered_at ? new Date(entry.entered_at).toLocaleString() : "-"}</td>
-                                <td>
-                                  {entry.excluded ? (
-                                    <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleRestoreEntry(activeGiveaway.id, entry)}>Restore</button>
-                                  ) : (
-                                    <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleExcludeEntry(activeGiveaway.id, entry)}>Exclude</button>
-                                  )}
-                                  {" "}<button className="danger-button" disabled={giveawayActionBusy} onClick={() => handleRemoveGiveawayEntry(activeGiveaway.id, entry)}>Remove</button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    <div className="nv-participants" role="region" aria-label="Entered participants" tabIndex={0}>
+                      {giveawayEntries.length===0?<div className="kcms-gw-empty-entries">No entrants yet. Viewers can join through Kick chat.</div>:giveawayEntries.map((entry,index)=><article className="nv-participant" key={entry.id}>
+                        <strong className="nv-participant-kick" title={`${entry.kick_username}${entry.excluded?" (Excluded)":""}`}>#{index+1} · {entry.kick_username}{entry.excluded?" (Excluded)":""}</strong>
+                        <small className="nv-participant-rainbet" title={`Rainbet: ${entry.rainbet_username||"-"}`}>{entry.rainbet_username||"-"}</small>
+                        <div className="nv-participant-actions">
+                          {entry.excluded?<button type="button" className="nv-gw-icon-button" title="Restore participant" aria-label={`Restore ${entry.kick_username}`} disabled={giveawayActionBusy} onClick={()=>handleRestoreEntry(activeGiveaway.id,entry)}><RotateCcw size={14} aria-hidden="true"/></button>:<button type="button" className="nv-gw-icon-button" title="Exclude participant" aria-label={`Exclude ${entry.kick_username}`} disabled={giveawayActionBusy} onClick={()=>handleExcludeEntry(activeGiveaway.id,entry)}><Ban size={14} aria-hidden="true"/></button>}
+                          <button type="button" className="nv-gw-icon-button nv-gw-remove" title="Remove participant" aria-label={`Remove ${entry.kick_username}`} disabled={giveawayActionBusy} onClick={()=>handleRemoveGiveawayEntry(activeGiveaway.id,entry)}><X size={15} aria-hidden="true"/></button>
+                        </div></article>)}
+                    </div>
 
-                    <div className="table-actions">
-                      <button className="danger-button" disabled={giveawayActionBusy || giveawayEntries.length === 0} onClick={() => handleClearGiveawayEntries(activeGiveaway.id)}>
-                        Clear All Participants
+                    <div className="table-actions nv-gw-footer">
+                      <button className="danger-button" disabled={giveawayActionBusy || !!winnerReveal || !!pendingDraw.current} onClick={() => handleClearGiveawayEntries(activeGiveaway.id)}>
+                        Clear Queue
                       </button>
 
-                      <button
-                        className="danger-button"
-                        onClick={() => handleEndGiveaway(activeGiveaway.id)}
-                      >
-                        End Giveaway
-                      </button>
                     </div>
                   </>
                 ) : (
-                  <p>No active giveaway.</p>
+                  <p>Save an entry keyword to open the queue.</p>
                 )}
               </div>
 
@@ -1703,29 +1796,29 @@ function App() {
                       <h3>Winner Reel</h3>
                     </div>
                     <span className={`kcms-gw-stage-status ${activeGiveaway ? "is-live" : ""}`}>
-                      {activeGiveaway ? winnerReveal ? "DRAWING" : "READY" : "NO GIVEAWAY"}
+                      {winnerReveal ? "DRAWING" : revealedWinners ? "WINNER SELECTED" : activeGiveaway ? "READY" : "NO GIVEAWAY"}
                     </span>
                   </div>
                   <div className={`kcms-gw-reel-window ${winnerReveal ? "is-rolling" : ""}`} role="status" aria-live={winnerReveal ? "off" : "polite"}>
                     <div className="kcms-gw-reel-track">
                       {winnerReveal ? (
-                        <div className="kcms-gw-spinning-track" aria-hidden="true">
-                          {Array.from({ length: 48 }, (_, i) => (
-                            <div className="kcms-gw-spinning-name" key={i}>
-                              {giveawayEntries.length ? giveawayEntries[i % giveawayEntries.length].kick_username : "Selecting..."}
+                        <div className="kcms-gw-spinning-track kcms-gw-verified-track" key={winnerReveal.drawId} ref={reelTrackRef} aria-hidden="true" data-draw-id={winnerReveal.drawId}>
+                          {winnerReveal.rows.map((name, i) => (
+                            <div className="kcms-gw-spinning-name" key={i} data-reel-landing={i === winnerReveal.landingIndex ? "true" : undefined}>
+                              {name}
                             </div>
                           ))}
                         </div>
                       ) : revealedWinners ? (
                         <>
                           <div className="kcms-gw-reel-line faded">WINNER SELECTED</div>
-                          <div className="kcms-gw-reel-line center result">{revealedWinners}</div>
+                          <div className="kcms-gw-reel-line center result nv-winner-reveal">{revealedWinners}</div>
                           <div className="kcms-gw-reel-line faded">CHECK WINNER CLAIMS</div>
                         </>
                       ) : (
                         <>
                           <div className="kcms-gw-reel-line faded">{giveawayEntries[0]?.kick_username || "Waiting for players"}</div>
-                          <div className="kcms-gw-reel-line center">{activeGiveaway ? "READY TO DRAW" : "START A GIVEAWAY"}</div>
+                          <div className="kcms-gw-reel-line center">{activeGiveaway ? "READY TO DRAW" : "SAVE ENTRY KEYWORD"}</div>
                           <div className="kcms-gw-reel-line faded">{giveawayEntries[1]?.kick_username || "Entries appear live"}</div>
                         </>
                       )}
@@ -1735,16 +1828,11 @@ function App() {
                   </div>
                   <p className="kcms-gw-stage-subtitle">The server selects winners securely. The reel is the visual reveal.</p>
                   <div className="kcms-gw-stage-actions">
-                    <label className="kcms-gw-draw-count" title="Number of winners to select per draw">Winners
-                      <input type="number" min={1} max={25} aria-label="Winners per draw"
-                        value={giveawayWinnerCount}
-                        onChange={(e) => setGiveawayWinnerCount(Math.max(1, Math.min(25, Number(e.target.value) || 1)))}/>
-                    </label>
                     <button className="action-button" disabled={!activeGiveaway || giveawayActionBusy || winnerReveal !== null || giveawayEntries.length === 0}
                       onClick={() => activeGiveaway && handleDrawGiveaway(activeGiveaway.id)}>
                       {winnerReveal ? "Rolling..." : "Draw Winner"}
                     </button>
-                    <button className="secondary-button" disabled={!revealedWinners} onClick={() => setRevealedWinners("")}>Reset Reel</button>
+                    <button className="secondary-button" disabled={giveawayActionBusy || !!winnerReveal || !revealedWinners} onClick={() => {setRevealedWinners("");setRevealedGiveawayId(null);}}>Reset Reel</button>
                   </div>
                 </section>
                 <LiveKickChat canSend={session.data?.account?.role === "owner" || session.data?.role === "admin"} />
@@ -1753,37 +1841,37 @@ function App() {
               <div className="content-card kcms-gw-claims">
                 <div className="section-heading"><div>
                   <h3>Winners & Payouts</h3>
-                  <p>Winner responses are checked against signed Kick chat events. Claim window: 30 seconds.</p>
+                  <p>Claim window: 30 seconds.</p>
                 </div></div>
-                {winnerClaims.filter((claim) => !claim.payout && activeGiveaway && claim.giveaway_id === activeGiveaway.id).length === 0
-                  ? <p className="kcms-gw-empty-claims">Draw a winner to begin the 30-second claim. The payout form appears after the winner replies.</p>
-                  : winnerClaims.filter((claim) => !claim.payout && activeGiveaway && claim.giveaway_id === activeGiveaway.id).map((claim) => {
+                {visibleWinnerClaims.filter((claim) => !claim.payout && claim.status !== "dismissed").length === 0
+                  ? <p className="kcms-gw-empty-claims">No pending winner claims.</p>
+                  : visibleWinnerClaims.filter((claim) => !claim.payout && claim.status !== "dismissed").map((claim) => {
                     const key = `${claim.draw_id}:${claim.user_id}`;
                     const seconds = Math.max(0, Math.ceil((new Date(claim.deadline).getTime() - countdownNow) / 1000));
                     const expired = claim.status === "expired" || (claim.status === "awaiting" && seconds === 0);
-                    return <div key={key} className="content-card" style={{marginBottom: 12}}>
-                      <div className="section-heading">
-                        <div><h3>{claim.kick_username} <small>• Giveaway #{claim.giveaway_id}</small></h3>
-                          <p>Draw #{claim.draw_id} • {claim.payout ? "Payout recorded" : expired ? "Claim expired: reroll available in history" : claim.status === "confirmed" ? "Claim confirmed" : "Waiting for Kick chat message"}</p>
+                    return <div key={key} className="content-card nv-winner-reveal nv-claim-card">
+                      <div className="nv-claim-heading">
+                        <div><h3>{claim.kick_username} <small>• Draw #{claim.draw_id}</small></h3>
+                          <p>{expired ? "Claim expired" : claim.status === "confirmed" ? "Claim confirmed" : "Awaiting response"}</p>
                         </div>
-                        {claim.status === "awaiting" && !expired && <strong>{seconds}s left</strong>}
+                        {claim.status === "awaiting" && !expired && <strong className="nv-claim-countdown">{seconds}s</strong>}
+                        {expired && !claim.payout && ["owner", "admin"].includes(session.data?.account?.role) && <button type="button" className="danger-button nv-claim-dismiss" title="Dismiss expired claim" aria-label={`Dismiss expired claim for ${claim.kick_username}`} disabled={giveawayActionBusy} onClick={() => handleDismissExpiredClaim(claim)}>×</button>}
                       </div>
-                      <div className="table-actions" style={{alignItems:"center"}}>
+                      <div className="nv-claim-rainbet">
                         <span>Rainbet: <strong>{claim.rainbet_username || "Not registered"}</strong></span>
                         <button className="secondary-button" onClick={() => void navigator.clipboard.writeText(claim.rainbet_username || "")} disabled={!claim.rainbet_username}>Copy Rainbet</button>
                       </div>
-                      {expired && !claim.payout && <div className="table-actions">
-                        <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleOverrideExpiredClaim(claim)}>Approve Expired Claim Manually</button>
-                        <small>Or use Reroll in the giveaway history to select a different participant.</small>
+                      {expired && !claim.payout && ["owner", "admin"].includes(session.data?.account?.role) && <div className="nv-claim-actions">
+                        <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleOverrideExpiredClaim(claim)}>Approve Manually</button>
                       </div>}
-                      {claim.status === "confirmed" && <div className="table-actions" style={{marginTop:12, alignItems:"center"}}>
+                      {claim.status === "confirmed" && <div className="nv-claim-payout">
                           <label>Amount <input type="number" min="0.01" step="0.01" placeholder="Amount" value={payoutAmounts[key] || ""}
                             onChange={(e) => setPayoutAmounts((old) => ({...old,[key]:e.target.value}))}/></label>
                           <label>Unit <select value={payoutUnits[key] || "INR"}
                             onChange={(e) => setPayoutUnits((old) => ({...old,[key]:e.target.value}))}>
                             <option value="INR">INR</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="POINTS">POINTS</option>
                           </select></label>
-                          <button className="action-button" disabled={giveawayActionBusy} onClick={() => handleConfirmPayout(claim)}>Confirm Payout ✓</button>
+                          <button className="action-button" disabled={giveawayActionBusy} onClick={() => handleConfirmPayout(claim)}>Confirm Payout & Notify</button>
                         </div>}
                     </div>;
                   })}
@@ -1793,17 +1881,14 @@ function App() {
               </div>
 
               <div className="content-card kcms-gw-history">
-                <button className="secondary-button" onClick={() => setHistoryExpanded(!historyExpanded)}>
-                  {historyExpanded ? "Hide" : "Show"} Giveaway History ({giveaways.length})
-                </button>
+                <div className="nv-gw-history-heading"><h3>Giveaway History ({prizeTotal})</h3><button className="secondary-button" aria-expanded={historyExpanded} onClick={() => setHistoryExpanded(!historyExpanded)}>{historyExpanded ? "Hide History" : "Show History"}</button></div>
                 {historyExpanded && <div>
-                <div className="section-heading">
-                  <div>
-                    <h3>Giveaway History ({giveaways.length})</h3>
-                    <p>Previous and completed giveaways.</p>
-                  </div>
-                </div>
-
+                {prizeHistory.length===0?<p>No confirmed prizes recorded.</p>:<div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Kick winner</th><th>Rainbet</th><th>Prize</th><th>Confirmed</th><th>Notification</th><th>Draw / method</th></tr></thead><tbody>
+                {prizeHistory.map(r=><tr key={`${r.draw_id}:${r.user_id}`}><td>{r.kick_username}</td><td>{r.rainbet_username||"—"}</td><td>{r.amount} {r.unit}</td><td>{r.confirmed_at?new Date(r.confirmed_at).toLocaleString():"—"}</td><td>{r.notification.replace(/_/g," ")}</td><td>#{r.draw_id} · {r.draw_method||"legacy"}</td></tr>)}
+                </tbody></table></div>}
+                <div className="table-actions"><button className="secondary-button" disabled={prizeOffset===0||loadingGiveaways} onClick={()=>setPrizeOffset(n=>Math.max(0,n-50))}>Previous</button><span>{prizeTotal?prizeOffset+1:0}–{Math.min(prizeTotal,prizeOffset+50)} of {prizeTotal}</span><button className="secondary-button" disabled={prizeOffset+50>=prizeTotal||loadingGiveaways} onClick={()=>setPrizeOffset(n=>n+50)}>Next</button></div>
+                <button className="secondary-button" style={{marginTop:16}} onClick={()=>setArchiveExpanded(v=>!v)}>{archiveExpanded?"Hide":"Show"} historical draw archive</button>
+                {archiveExpanded&&<div><p>Read existing draw results, including older multi-winner draws. Prize history above is independent of queue resets.</p>
                 {giveaways.length === 0 ? (
                   <p>No giveaway history yet.</p>
                 ) : (
@@ -1814,13 +1899,13 @@ function App() {
                           <th>Keyword</th>
                           <th>Entries</th>
                           <th>Status</th>
-                          <th>Winner Rainbet</th>
+                          <th>Recorded winners</th>
                           <th>Created</th>
                           <th>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {giveaways.map((giveaway) => (
+                        {visibleGiveaways.map((giveaway) => (
                           <tr key={giveaway.id}>
                             <td>{giveaway.keyword}</td>
                             <td>{giveaway.entry_count}</td>
@@ -1831,7 +1916,7 @@ function App() {
                                 {giveaway.is_active ? "Active" : "Ended"}
                               </span>
                             </td>
-                            <td>{giveaway.winner_rainbet_username || "-"}</td>
+                            <td>{giveaway.winner_records?.length ? giveaway.winner_records.map(d=><div key={d.draw_id}>#{d.draw_id}: {d.winners.map(w=>`${w.kick_username}${w.rainbet_username?` (${w.rainbet_username})`:""}`).join(", ")} <small>{d.draw_method}</small></div>) : giveaway.winner_rainbet_username || "-"}</td>
                             <td>
                               {giveaway.created_at
                                 ? new Date(giveaway.created_at).toLocaleString()
@@ -1842,7 +1927,7 @@ function App() {
                                 <button className="secondary-button" onClick={() => toggleHistoryEntries(giveaway.id)}>
                                   {historyEntriesId === giveaway.id ? "Hide Entries" : "View Entries"}
                                 </button>
-                                {!giveaway.is_active && (giveaway.draw_count ?? 0) > 0 && <button className="secondary-button" disabled={giveawayActionBusy} onClick={() => handleRerollGiveaway(giveaway.id)}>Reroll</button>}
+                                {!giveaway.is_active && (giveaway.draw_count ?? 0) > 0 && <button className="secondary-button" disabled={giveawayActionBusy || winnerReveal !== null} onClick={() => handleRerollGiveaway(giveaway.id)}>Reroll</button>}
                                 {!giveaway.is_active && <button className="danger-button" disabled={giveawayActionBusy} onClick={() => handleDeleteCompletedGiveaway(giveaway)}>Delete</button>}
                               </div>
                             </td>
@@ -1867,6 +1952,7 @@ function App() {
                   </div>
                 )}
                 </div>}
+                </div>}
               </div>
             </>
           )}
@@ -1875,18 +1961,18 @@ function App() {
             <>
               <div className="welcome kcms-compact-welcome"><div className="eyebrow">INTEGRATIONS</div>
                 <h2>Streamer Settings</h2><p>Configure your account, integrations and backups.</p></div>
-              <div className="content-card"><div className="section-heading"><div><h3>Settings layout</h3><p>{classicSettings?"Classic layout":"Experimental section navigation"}</p></div><button type="button" className="secondary-button" onClick={toggleSettingsLayout}>{classicSettings?"Try section layout":"Use classic layout"}</button></div>
-              {!classicSettings&&<nav aria-label="Settings sections" style={{display:"flex",gap:8,flexWrap:"wrap"}}>{[["profile","Profile"],["kick","Kick"],["discord","Discord setup"],["notifications","Notifications"],...(session.data?.account?.role==="owner"?[["backup","Backup & restore"]]:[])].map(([id,label])=><button type="button" key={id} aria-pressed={settingsSection===id} className={settingsSection===id?"action-button":"secondary-button"} onClick={()=>setSettingsSection(id)}>{label}</button>)}</nav>}</div>
-              {!classicSettings&&settingsSection==="profile"&&<div className="content-card"><h3>Account profile</h3><div className="detail-grid"><div><small>Streamer</small><strong>{session.data?.streamer?.name}</strong></div><div><small>Username</small><strong>{session.data?.account?.username}</strong></div><div><small>Role</small><strong>{session.data?.account?.role}</strong></div></div></div>}
-              <div hidden={!classicSettings&&settingsSection!=="discord"}><StreamerOnboarding showKick={classicSettings}/></div>
-              {session.data?.account?.role === "owner" && <div hidden={!classicSettings&&settingsSection!=="backup"}><ConfigurationTransfer /></div>}
-              <div hidden={!classicSettings&&settingsSection!=="kick"}><KickConnectionPanel /></div>
-              <div hidden={!classicSettings&&settingsSection!=="notifications"}>
+              <div className="content-card nv-fixed-settings-nav"><nav className="nv-tabs" aria-label="Settings sections" style={{display:"flex",gap:8,flexWrap:"wrap"}}>{[["profile","Profile"],["kick","Kick"],["discord","Discord setup"],["notifications","Notifications"],...(session.data?.account?.role==="owner"?[["backup","Backup & restore"]]:[])].map(([id,label])=><button type="button" key={id} aria-pressed={settingsSection===id} className={settingsSection===id?"action-button":"secondary-button"} onClick={()=>setSettingsSection(id)}>{label}</button>)}</nav></div>
+              {settingsSection==="profile"&&<div className="content-card"><h3>Account profile</h3><div className="detail-grid"><div><small>Streamer</small><strong>{session.data?.streamer?.name}</strong></div><div><small>Username</small><strong>{session.data?.account?.username}</strong></div><div><small>Role</small><strong>{session.data?.account?.role}</strong></div></div></div>}
+              <div hidden={settingsSection!=="discord"}><StreamerOnboarding showKick={false}/></div>
+              {session.data?.account?.role === "owner" && <div hidden={settingsSection!=="backup"}><ConfigurationTransfer /></div>}
+              <div hidden={settingsSection!=="kick"}><KickConnectionPanel /></div>
+              <div className="nv-notification-settings" hidden={settingsSection!=="notifications"}>
               <SlotCallNotificationSettings />
+              {(session.data?.account?.role === "owner" || session.data?.account?.role === "admin") && <EconomyNotificationSettings />}
               {session.data?.account?.role === "owner" && <PredictionChannelSettings />}
               <div className="content-card">
                 <h3>Discord Giveaway Winner Announcements</h3>
-                <p>Choose the channel where payout confirmations will be announced. The Discord bot must have access.</p>
+                <p className="nv-info-panel">Choose the channel where payout confirmations will be announced. The Discord bot must have access.</p>
                 <p>Discord server: {giveawayDiscordGuild ? "Connected" : "Not configured"}</p>
                 <div className="kcms-notification-form">
                   <label>Discord notification channel
@@ -1898,10 +1984,10 @@ function App() {
                     {giveawayDiscordChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
                   </select></label>
                   <ActiveNotificationMessage saved={savedGiveawayTemplate} fallback={GIVEAWAY_DEFAULT} />
-                  <label>Custom payout announcement (empty = original default)<textarea rows={4} maxLength={1200} value={giveawayMessageTemplate} onChange={e=>setGiveawayMessageTemplate(e.target.value)}/><small>Variables: {"{winner}, {kick_username}, {amount}, {unit}, {giveaway_id}"}</small></label>
+                  <label>Custom payout announcement (empty = original default)<textarea rows={4} maxLength={1200} value={giveawayMessageTemplate} onChange={e=>setGiveawayMessageTemplate(e.target.value)}/><small>Variables: {"{winner}, {kick_username}, {amount}, {unit}, {giveaway_id}"}</small></label><MessagePreview message={giveawayMessageTemplate} fallback={GIVEAWAY_DEFAULT}/>
                   <div className="kcms-notification-actions">
                     <button type="button" className="secondary-button kcms-notification-restore" onClick={()=>setGiveawayMessageTemplate("")}>Restore default</button>
-                    <button className="action-button" onClick={handleSaveGiveawayDiscordChannel}>Save Announcement Settings</button>
+                    <button className="action-button nv-compact-save" onClick={handleSaveGiveawayDiscordChannel}>Save Announcement Settings</button>
                     <button className="secondary-button" onClick={() => void handleTestGiveawayDiscord()}>Send Test Notification</button>
                   </div>
                 </div>
@@ -1914,7 +2000,7 @@ function App() {
                   <button className="danger-button" disabled={giveawayNotifications.length === 0}
                     onClick={() => void handleClearGiveawayDeliveryStatus()}>Clear Status</button></div>
                 {giveawayNotifications.length === 0 ? <p>No payout notifications queued yet. Confirm a winner payout first.</p> :
-                  <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Status</th><th>Destination</th><th>Message</th><th>Error / Action</th></tr></thead><tbody>
+                  <div className="table-wrapper nv-deliveries"><table className="streamer-table"><thead><tr><th>Status</th><th>Destination</th><th>Message</th><th>Error / Action</th></tr></thead><tbody>
                     {giveawayNotifications.map((item) => <tr key={item.id}>
                       <td>{item.status} (attempts: {item.attempts})</td><td>{item.channel_id}</td><td>{item.content}</td>
                       <td>{item.last_error || "—"}{item.status === "failed" && <button className="secondary-button" onClick={() => void handleRetryGiveawayNotification(item.id)}>Retry failed delivery</button>}</td>
@@ -1932,6 +2018,8 @@ function App() {
           {!platform && staffCan("commands") && page === "commands" && <ChatCommandsPage />}
           {!platform && staffCan("points-shop") && page === "points-shop" && <PointsShopPage />}
           {!platform && staffCan("slot-queue") && page === "slot-queue" && <SlotQueuePage />}
+          {!platform && page === "obs-overlays" && session.data?.account?.role === "owner" && <ObsStudio key={session.data?.streamer?.id} />}
+          </Suspense>
         </section>
         </div>
       </main>
@@ -1948,7 +2036,7 @@ function App() {
           Sign in to access your management workspace.
         </p>
 
-        <div className="login-tabs">
+        {!fixedSurface && <div className="login-tabs">
           <button
             className={mode === "streamer" ? "selected" : ""}
             onClick={() => {
@@ -1970,7 +2058,8 @@ function App() {
           >
             Platform Owner
           </button>
-        </div>
+        </div>}
+        {fixedSurface && <p className="subtitle">{fixedSurface==="platform"?"Platform Owner workspace":"Streamer workspace"}</p>}
 
         <form onSubmit={handleLogin}>
           {mode === "streamer" && (
@@ -2016,7 +2105,7 @@ function App() {
         </form>
 
         <div className="login-footer">
-          Authorized dashboard accounts only. Community viewers do not have dashboard access.
+          Authorized dashboard accounts only. Community viewers do not have dashboard access. Dashboard sign-ins are logged for security; connection IPs may be recorded when security logging is configured.
         </div>
       </section>
 

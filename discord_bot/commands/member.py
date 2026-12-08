@@ -4,10 +4,16 @@ import discord
 from discord import app_commands
 from backend.app.database.connection import SessionLocal
 from backend.app.services.discord_member_points import member_points_view
+from backend.app.services.live_feature_policy import live_enabled
+from backend.app.models.streamer import Streamer
 
 
 def _read(guild_id, discord_id, action):
     with SessionLocal() as db:
+        if action in {"points", "rank", "leaderboard"} and guild_id is not None:
+            tenant = db.query(Streamer.id).filter_by(discord_guild_id=str(guild_id), is_active=True).scalar()
+            if tenant and not live_enabled(db, tenant, "points-shop"):
+                return "Points commands are temporarily unavailable."
         return member_points_view(db, guild_id, discord_id, action)
 
 

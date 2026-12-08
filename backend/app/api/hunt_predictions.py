@@ -87,17 +87,32 @@ def get_predictions(hunt_id: int, account: DashboardAccount = Depends(operator),
     rows = db.query(HuntPredictionGuess).filter_by(prediction_id=event.id).order_by(HuntPredictionGuess.updated_at).all() if event else []
     result = serialize(event, rows, hunt)
     ids = [r.discord_user_id for r in rows]
-    people = db.query(User).filter(User.streamer_id == account.streamer_id, User.discord_id.in_(ids)).all() if ids else []
-    names = {str(u.discord_id): (u.kick_username or "Registered member") for u in people}
+    people = db.query(User).filter(User.streamer_id == account.streamer_id,
+        User.discord_id.in_(ids) | User.archived_discord_id.in_(ids)).all() if ids else []
+    active = {str(u.discord_id): u for u in people if u.status != "deleted"}
+    archives = {}
+    for person in people:
+        if person.archived_discord_id and person.archived_at:
+            archives.setdefault(str(person.archived_discord_id), []).append(person)
+
+    def aware(value):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+    members = {}
+    for row in rows:
+        identity = str(row.discord_user_id)
+        old = [u for u in archives.get(identity, []) if aware(u.archived_at) >= aware(row.updated_at)
+               and (u.created_at is None or aware(u.created_at) <= aware(row.updated_at))]
+        members[(identity, row.category)] = min(old, key=lambda u: aware(u.archived_at)) if old else active.get(identity)
     for guess in result["guesses"]:
-        guess["display_name"] = names.get(guess["discord_user_id"], "Registered member")
+        member = members.get((str(guess["discord_user_id"]), guess["category"]))
+        guess["display_name"] = (member.kick_username or "Registered member") if member else "Registered member"
     # Private member information is returned only for winners, by this authorized, tenant-scoped dashboard endpoint.
     if result["winners"] is not None:
-        members = {str(u.discord_id): u for u in people}
         for category in ("balance", "highest_x"):
             for winner in result["winners"][category]:
-                member = members.get(winner["discord_user_id"])
-                winner["display_name"] = names.get(winner["discord_user_id"], "Registered member")
+                member = members.get((str(winner["discord_user_id"]), category))
+                winner["display_name"] = (member.kick_username or "Registered member") if member else "Registered member"
                 winner["rainbet_username"] = member.rainbet_username if member else None
     return result
 

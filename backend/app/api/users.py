@@ -6,6 +6,7 @@ from backend.app.api.auth_dependencies import get_current_dashboard_user, requir
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.user import User
 from backend.app.services.audit_service import record_audit_log
+from backend.app.services.member_removal import remove_member, MemberRemovalError
 
 from backend.app.database.dependencies import get_db
 from backend.app.schemas.user import UserRegistration
@@ -23,6 +24,9 @@ def create_user(
     discord_guild_id: str = Query(..., min_length=1),
     db: Session = Depends(get_db),
 ):
+    from backend.app.core.config import get_settings
+    if get_settings().COMMUNITY_WEB_REGISTRATION_ENABLED:
+        raise HTTPException(403, "Use the Discord registration button.")
     result = register_user(
         db,
         registration,
@@ -61,7 +65,7 @@ def list_members(
     db: Session = Depends(get_db),
 ):
     query = db.query(User).filter(
-        User.streamer_id == account.streamer_id
+        User.streamer_id == account.streamer_id, User.status != "deleted"
     )
 
     if status:
@@ -118,7 +122,8 @@ def update_member(
     member = db.query(User).filter(
         User.id == user_id,
         User.streamer_id == account.streamer_id,
-    ).first()
+        User.status != "deleted",
+    ).with_for_update().first()
 
     if member is None:
         raise HTTPException(
@@ -161,6 +166,7 @@ def update_member(
         duplicate = db.query(User).filter(
             User.streamer_id == account.streamer_id,
             User.id != member.id,
+            User.status != "deleted",
             getattr(User, field).ilike(value),
         ).first()
 
@@ -205,3 +211,21 @@ def update_member(
             "status": member.status,
         },
     }
+
+
+@router.delete("/{user_id}")
+def delete_member(user_id: int, confirm: bool = Query(False),
+    account: DashboardAccount = Depends(require_owner_or_admin),
+    db: Session = Depends(get_db)):
+    if not confirm:
+        raise HTTPException(400, "Explicit member deletion confirmation is required.")
+    try:
+        result = remove_member(db, account.streamer_id, user_id, account.role)
+        db.commit()
+        return result
+    except MemberRemovalError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise

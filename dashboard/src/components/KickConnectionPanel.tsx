@@ -1,3 +1,4 @@
+import { uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 
@@ -42,7 +43,7 @@ export default function KickConnectionPanel() {
   }
 
   async function disconnect() {
-    if (!window.confirm("Disconnect Kick from this streamer? Incoming Kick chat events will stop being routed here.")) return;
+    if (!await uiConfirm("Disconnect Kick from this streamer? Incoming Kick chat events will stop being routed here.")) return;
     setBusy(true); setError("");
     try { await api.post("/kick/integration/disconnect"); await refresh(); }
     catch (err) { setError(errText(err)); }

@@ -70,7 +70,7 @@ def eligible_member(db, tenant, sender):
         return None
     # Exact comparison, not ILIKE patterns. Never reward ambiguous registrations.
     users = db.query(User).filter(User.streamer_id == tenant, User.status == 'approved',
-        func.lower(User.kick_username) == name.lower()).limit(2).all()
+        func.lower(User.kick_username) == name.lower()).order_by(User.id).limit(2).with_for_update().all()
     if len(users) != 1:
         return None
     user = users[0]

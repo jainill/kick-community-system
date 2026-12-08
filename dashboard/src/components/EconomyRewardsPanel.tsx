@@ -52,10 +52,10 @@ export default function EconomyRewardsPanel() {
     if (!rules) return null;
     return <label style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,cursor:canManage ? "pointer" : "default"}}>
       <span><strong>{label}</strong><span style={{display:"block",fontSize:12,opacity:.75,marginTop:4}}>{description}</span></span>
-      <input disabled={busy || !canManage} type="checkbox" role="switch" checked={rules[key]} style={{width:20,height:20,flexShrink:0,accentColor:"#14b8a6"}} onChange={e => setRules({...rules,[key]:e.target.checked})}/>
+      <input disabled={busy || !canManage} type="checkbox" role="switch" checked={rules[key]} style={{width:20,height:20,flexShrink:0,accentColor:"var(--volt)"}} onChange={e => setRules({...rules,[key]:e.target.checked})}/>
     </label>;
   }
-  const sectionStyle = {borderBottom:"1px solid rgba(148,163,184,.2)",padding:"14px 0"};
+  const sectionStyle = {borderBottom:"1px solid var(--border)",padding:"14px 0"};
   return <div className="content-card">
     <div className="section-heading"><div><h3>Economy & Rewards</h3><p>Manage points for active Kick chatters.</p></div><button type="button" className="secondary-button" aria-expanded={expanded} onClick={() => setExpanded(x => !x)}>{expanded ? "Close" : "Open Settings"}</button></div>
     {expanded && <>

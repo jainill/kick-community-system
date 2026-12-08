@@ -3,6 +3,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from backend.app.database.dependencies import get_db
+from backend.app.core.config import get_settings
+from backend.app.services.platform_access_security import require_allowed_ip
 from backend.app.models.platform_account import PlatformAccount
 from backend.app.services.platform_session_service import (
     validate_platform_session,
@@ -13,6 +15,7 @@ def get_current_platform_account(
     request: Request,
     db: Session = Depends(get_db),
 ) -> PlatformAccount:
+    require_allowed_ip(request, get_settings())
     session_token = request.cookies.get("platform_session")
 
     if not session_token:

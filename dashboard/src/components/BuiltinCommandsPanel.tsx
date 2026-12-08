@@ -1,3 +1,4 @@
+import AnimatedValue from "./AnimatedValue";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 
@@ -7,7 +8,7 @@ type BuiltinConfig = {
   cooldown_seconds: number;
 };
 type BuiltinCommand = BuiltinConfig & {
-  key: string; description: string; variables: string[]; default: BuiltinConfig; editable: boolean;
+  key: string; description: string; variables: string[]; default: BuiltinConfig; editable: boolean; shop_url?: string | null;
 };
 function errorText(e: any, fallback: string): string {
   const detail = e?.response?.data?.detail;
@@ -73,9 +74,20 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
   }
   function restore(){if(!selected?.editable)return;setForm(copyConfig(selected.default));setAliasText(selected.default.aliases.join(", "));setError("");setNotice("Default values loaded. Save to apply them.");}
   const visible=commands.filter(c=>[c.name,c.description,...c.aliases].join(" ").toLowerCase().includes(query.trim().toLowerCase())&&(status==="all"||(status==="enabled"?c.enabled:!c.enabled)));
-  const example=selected && form ? (form.response.trim()?form.response.replace(/\{([^{}]+)\}/g, (token,key:string)=>key==="command"?form.name:key==="response"?(sampleReplies[selected.key]||previewFields.response):(previewFields[key]??token)):(sampleReplies[selected.key]||previewFields.response)) : "";
+  function exampleReply(c:BuiltinCommand, f:BuiltinConfig):string {
+    const base=sampleReplies[c.key]||previewFields.response;
+    const url=c.key==="shop" ? c.shop_url : null;
+    if(url && (!f.response.trim() || f.response.trim()==="{shop_url}"))return url;
+    const fits=(v:string)=>Array.from(v).length<=500 && new TextEncoder().encode(v).length<=2048;
+    let result=f.response.trim()?f.response.replace(/\{([^{}]+)\}/g,(token,key:string)=>key==="command"?f.name:key==="response"?base:key==="shop_url"&&url?url:(previewFields[key]??token)):base;
+    if(c.key==="shop" && !url && f.response.includes("{shop_url}"))result=base;
+    if(c.key==="shop" && url && !result.includes(url))result=fits(result+" | "+url)?result+" | "+url:url;
+    if(c.key==="shop" && !fits(result))result=url||"The community shop listing is too long. Ask a moderator for available rewards.";
+    return result;
+  }
+  const example=selected&&form?exampleReply(selected,form):"";
   return <div className="kcms-builtin-panel">
-    <div className="kcms-command-stats"><div><strong>{commands.length}</strong><span>Built-in commands</span></div><div><strong>{commands.filter(c=>c.enabled).length}</strong><span>Enabled</span></div><div><strong>{commands.filter(c=>!c.enabled).length}</strong><span>Disabled</span></div></div>
+    <div className="kcms-command-stats"><div><strong><AnimatedValue value={commands.length}/></strong><span>Built-in commands</span></div><div><strong><AnimatedValue value={commands.filter(c=>c.enabled).length}/></strong><span>Enabled</span></div><div><strong><AnimatedValue value={commands.filter(c=>!c.enabled).length}/></strong><span>Disabled</span></div></div>
     {error&&<p className="error-message" role="alert">{error}</p>}
     {notice&&<p className="kcms-command-notice" role="status">{notice}</p>}
     {loading&&<p>Loading built-in command settings…</p>}
@@ -94,21 +106,23 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
             <strong>Currently active response</strong>
             <p>{selected.enabled ? "Enabled (saved)" : "Disabled (saved): no command reply"}</p>
             <small>{selected.response.trim() ? "Saved custom template" : "Original default (depends on command outcome)"}</small>
-            {selected.response.trim() ? <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{selected.response}</p> : <p>Example: {sampleReplies[selected.key] || previewFields.response}</p>}
+            {selected.response.trim() ? <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{selected.response}</p> : <p>Example: {exampleReply(selected,selected)}</p>}
+            {selected.key==="shop"&&selected.response.trim()&&<p style={{overflowWrap:"anywhere"}}>Example: {exampleReply(selected,selected)}</p>}
             <small>Variables and command outcomes are resolved when invoked. Unsaved edits appear only in the editor and example preview.</small>
           </div>
-          <label className="kcms-command-reply">Custom reply (blank = original default)<textarea rows={5} maxLength={500} value={form.response} onChange={e=>setForm({...form,response:e.target.value})} placeholder={sampleReplies[selected.key]||"Original command reply"}/></label>
+          <label className="kcms-command-reply">Custom reply (blank = original default)<textarea rows={5} maxLength={500} value={form.response} onChange={e=>setForm({...form,response:e.target.value})} placeholder={selected.key==="shop"&&selected.shop_url?"{shop_url}":sampleReplies[selected.key]||"Original command reply"}/></label>
           <div className="kcms-command-hint">Available variables<div className="kcms-command-variables">{selected.variables.map(variable=><button key={variable} type="button" className="secondary-button" onClick={()=>setForm({...form,response:(form.response+(form.response?" ":"")+"{"+variable+"}").slice(0,500)})}>{"{"+variable+"}"}</button>)}</div></div>
-          <p className="kcms-command-hint">{selected.key==="rank"?"Include {rank} and {points}, or {response}.":["points","top","shop"].includes(selected.key)?`Include {${selected.key==="top"?"leaderboard":selected.key==="shop"?"items":"points"}} or {response}.`:"Include {response} to preserve the original outcome, including errors."} Invalid or unavailable values never replace the original outcome.</p>
+          <p className="kcms-command-hint">{selected.key==="rank"?"Include {rank} and {points}, or {response}.":["points","top","shop"].includes(selected.key)?`Include {${selected.key==="top"?"leaderboard":selected.key==="shop"?"shop_url":"points"}} or {response}.`:"Include {response} to preserve the original outcome, including errors."} Invalid or unavailable values never replace the original outcome.</p>
+          {selected.key==="shop"&&<p className="kcms-command-hint">Use {"{shop_url}"} alone for the most reliable delivery. Kick rejected text combined with the URL in our live test. {selected.shop_url?"The URL follows the configured public origin.":"Public shop URL is not configured; the original item listing is used."}</p>}
           {selected.key==="slot"&&<p className="kcms-command-hint">The primary trigger and enabled status are shared with Slot Queue. Its existing slot-request cooldown and Discord notification settings are unchanged.</p>}
           {selected.key==="buy"&&<p className="kcms-command-hint">This controls the general purchase command. Individual shop-item purchase commands remain separate.</p>}
-          <label className="kcms-command-toggle"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Command enabled</label>
+          <label className="kcms-command-toggle"><input type="checkbox" role="switch" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Command enabled</label>
           <div className="kcms-command-preview"><span className="kcms-mini-label">KICK CHAT PREVIEW · EXAMPLE DATA</span>{form.enabled?<><p><strong>Viewer_01:</strong> {form.name}{selected.key==="buy"?" Example reward":selected.key==="slot"?" Example slot":""}</p><p><strong>KCMS Bot:</strong> {example}</p></>:<p>Command disabled. No command response.</p>}</div>
-          <div className="table-actions kcms-command-form-actions"><button className="secondary-button" type="button" onClick={restore}>Restore Default</button><button className="action-button" type="button" onClick={()=>void save()}>{busy?"Saving…":"Save Changes"}</button></div>
+          <div className="table-actions kcms-command-form-actions"><button className="nv-neutral-button" type="button" onClick={restore}>Restore Default</button><button className="action-button" type="button" onClick={()=>void save()}>{busy?"Saving…":"Save Changes"}</button></div>
         </fieldset>}
       </section>
       <section className="content-card kcms-command-library">
-        <div className="section-heading"><div><span className="kcms-mini-label">BUILT-IN LIBRARY</span><h3>Commands ({visible.length})</h3></div></div>
+        <div className="section-heading"><div><span className="kcms-mini-label">BUILT-IN LIBRARY</span><h3>Commands (<AnimatedValue value={visible.length}/>)</h3></div></div>
         <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command or alias"/></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label></div>
         <div className="kcms-command-list">{visible.map(c=><article key={c.key} className={"kcms-command-card"+(selected?.key===c.key?" kcms-command-card-selected":"")}>
           <div className="kcms-command-card-head"><strong>{c.name}</strong><span className={c.enabled?"kcms-pill-on":"kcms-pill-off"}>{c.enabled?"Enabled":"Off"}</span></div>

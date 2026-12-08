@@ -34,11 +34,11 @@ def get_claim(db, streamer_id, draw_id, user_id, lock=False):
     q = db.query(SystemSetting).filter(SystemSetting.streamer_id == streamer_id,
         SystemSetting.category == 'giveaway_claim',
         SystemSetting.key == claim_key(draw_id, user_id))
-    if lock: q = q.with_for_update()
+    if lock: q = q.with_for_update().populate_existing()
     return q.first()
 
 
-def create_draw_claims(db: Session, streamer_id: int, draw_id: int):
+def create_draw_claims(db: Session, streamer_id: int, draw_id: int, *, commit=True):
     draw = db.query(GiveawayDraw).filter(GiveawayDraw.id == draw_id,
         GiveawayDraw.streamer_id == streamer_id).first()
     if draw is None: raise ValueError('Draw not found.')
@@ -54,7 +54,10 @@ def create_draw_claims(db: Session, streamer_id: int, draw_id: int):
                 'status': 'awaiting', 'deadline': deadline,
                 'confirmed_at': None, 'payout': None, 'notification': None,
             }))
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
 
 
 def claim_view(setting):
@@ -67,7 +70,8 @@ def claim_view(setting):
 
 def list_claims(db, streamer_id):
     rows = db.query(SystemSetting).filter(SystemSetting.streamer_id == streamer_id,
-        SystemSetting.category == 'giveaway_claim').order_by(SystemSetting.id.desc()).limit(100).all()
+        SystemSetting.category == 'giveaway_claim',
+        SystemSetting.value['status'].as_string() != 'dismissed').order_by(SystemSetting.id.desc()).limit(100).all()
     result = [claim_view(x) for x in rows]
     keys = [f"giveaway-payout:{x['draw_id']}:{x['user_id']}" for x in result if x.get('payout')]
     if keys:
@@ -177,5 +181,56 @@ def override_expired_claim(db: Session, streamer_id: int, draw_id: int,
         action='giveaway_expired_winner_manual_override', actor_role=actor_role,
         target_type='giveaway_draw', target_id=draw_id,
         after_data={'user_id': user_id, 'reason': reason}, source='dashboard')
+    db.commit()
+    return claim_view(claim)
+
+
+def list_prize_history(db, streamer_id, offset=0, limit=50):
+    """One confirmed prize per draw/member; delivery state is not payout state."""
+    query = db.query(SystemSetting).filter(
+        SystemSetting.streamer_id == streamer_id,
+        SystemSetting.category == 'giveaway_claim',
+        SystemSetting.value['payout']['status'].as_string() == 'streamer_confirmed')
+    total = query.count()
+    rows = query.order_by(SystemSetting.value['payout']['confirmed_at'].as_string().desc(),SystemSetting.id.desc()).offset(offset).limit(limit).all()
+    result = [claim_view(row) for row in rows]
+    draw_ids = {r['draw_id'] for r in result}
+    draws = {d.id: d for d in db.query(GiveawayDraw).filter(
+        GiveawayDraw.streamer_id == streamer_id, GiveawayDraw.id.in_(draw_ids)).all()} if draw_ids else {}
+    keys = [f"giveaway-payout:{r['draw_id']}:{r['user_id']}" for r in result]
+    deliveries = {d.idempotency_key: d for d in db.query(NotificationDelivery).filter(
+        NotificationDelivery.streamer_id == streamer_id,
+        NotificationDelivery.idempotency_key.in_(keys)).all()} if keys else {}
+    output = []
+    for item in result:
+        draw = draws.get(item['draw_id'])
+        delivery = deliveries.get(f"giveaway-payout:{item['draw_id']}:{item['user_id']}")
+        payout = item['payout']
+        output.append({'draw_id': item['draw_id'], 'user_id': item['user_id'],
+            'giveaway_id': item['giveaway_id'], 'kick_username': item['kick_username'],
+            'rainbet_username': item.get('rainbet_username'), 'amount': payout['amount'],
+            'unit': payout['unit'], 'confirmed_at': payout.get('confirmed_at'),
+            'draw_method': draw.draw_method if draw else None,
+            'notification': delivery.status if delivery else item.get('notification') or 'unknown'})
+    return {'total': total, 'records': output}
+
+
+def dismiss_expired_claim(db: Session, streamer_id: int, draw_id: int, user_id: int, actor_role: str):
+    """Persist an expired-claim rejection without deleting draw or payout evidence."""
+    claim = get_claim(db, streamer_id, draw_id, user_id, lock=True)
+    if claim is None:
+        raise ValueError('Winner claim not found.')
+    item = dict(claim.value or {})
+    if item.get('status') == 'dismissed' and not item.get('payout'):
+        return claim_view(claim)
+    if item.get('payout') or item.get('status') not in ('awaiting', 'expired') or not item.get('deadline') or utcnow() < datetime.fromisoformat(item['deadline']):
+        raise ValueError('Only expired, unpaid and unclaimed winners can be dismissed.')
+    item['status'] = 'dismissed'
+    item['dismissed_at'] = utcnow().isoformat()
+    item['dismissed_by_role'] = actor_role
+    claim.value = item
+    record_audit_log(db, streamer_id=streamer_id, action='giveaway_expired_claim_dismissed',
+        actor_role=actor_role, target_type='giveaway_draw', target_id=draw_id,
+        after_data={'user_id': user_id}, source='dashboard')
     db.commit()
     return claim_view(claim)

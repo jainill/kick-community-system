@@ -22,7 +22,7 @@ SPECS = {
     'points': ('!points', 'Points balance', ('points',), ('response', 'points')),
     'rank': ('!rank', 'Member ranking', ('rank', 'points'), ('response', 'rank')),
     'top': ('!top', 'Leaderboard', ('leaderboard',), ('response', 'leaderboard')),
-    'shop': ('!shop', 'Reward shop', ('items',), ('response', 'items')),
+    'shop': ('!shop', 'Reward shop', ('items', 'shop_url'), ('response', 'items', 'shop_url')),
     'buy': ('!buy', 'Purchase reward', (), ('response',)),
     'slot': ('!sc', 'Slot request', (), ('response',)),
 }

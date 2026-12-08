@@ -15,7 +15,7 @@ from backend.app.models.slot_queue import SlotRequest, SlotCooldown
 from backend.app.models.discord_notification import DiscordNotification
 from backend.app.models.notification_delivery import NotificationDelivery
 from backend.app.models.audit_log import AuditLog
-from backend.app.services.slot_queue_service import get_slot_settings, submit_slot_request
+from backend.app.services.slot_queue_service import get_slot_settings, submit_slot_request, duplicate_pending_slot
 from backend.app.services.audit_service import record_audit_log
 from backend.app.services.builtin_chat_commands import (
     lock_command_namespace, slot_row_for_write, validate_slot_trigger,
@@ -31,6 +31,7 @@ class SettingsUpdate(BaseModel):
     slot_command: str = Field(min_length=2, max_length=30)
     slot_command_enabled: bool
     cooldown_minutes: int = Field(ge=0, le=10080)
+    prevent_duplicate_slots: bool | None = None
     discord_channel_id: str | None = Field(default=None, max_length=32)
     discord_notification_enabled: bool = False
     discord_message_template: str = Field(default=DEFAULT_TEMPLATE, min_length=1, max_length=2000)
@@ -72,6 +73,7 @@ def get_settings(account: DashboardAccount = Depends(read_access), db: Session =
         "slot_command": settings.slot_command,
         "slot_command_enabled": settings.slot_command_enabled,
         "cooldown_minutes": settings.cooldown_minutes,
+        "prevent_duplicate_slots": settings.prevent_duplicate_slots,
         "discord_guild_masked": mask_guild(streamer.discord_guild_id if streamer else None),
         "can_edit_discord_guild": account.role == "owner",
         "discord_channel_id": notification.channel_id if notification else "",
@@ -106,11 +108,14 @@ def update_settings(payload: SettingsUpdate,
     ).order_by(DiscordNotification.id.asc()).first()
     before = {"slot_command": settings.slot_command,
               "enabled": settings.slot_command_enabled,
-              "cooldown_minutes": settings.cooldown_minutes}
+              "cooldown_minutes": settings.cooldown_minutes,
+              "prevent_duplicate_slots": settings.prevent_duplicate_slots}
     try:
         settings.slot_command = command
         settings.slot_command_enabled = payload.slot_command_enabled
         settings.cooldown_minutes = payload.cooldown_minutes
+        if payload.prevent_duplicate_slots is not None:
+            settings.prevent_duplicate_slots = payload.prevent_duplicate_slots
         if notification is None and channel:
             notification = DiscordNotification(
                 streamer_id=account.streamer_id, event_type="slot_request",
@@ -130,6 +135,7 @@ def update_settings(payload: SettingsUpdate,
             after_data={"slot_command": command,
                 "enabled": settings.slot_command_enabled,
                 "cooldown_minutes": payload.cooldown_minutes,
+                "prevent_duplicate_slots": settings.prevent_duplicate_slots,
                 "notifications_enabled": payload.discord_notification_enabled},
             source="dashboard")
         db.commit()
@@ -254,6 +260,7 @@ def rename_pending_request(request_id: int, payload: RenamePendingRequest,
     if not name:
         raise HTTPException(400, "Slot name cannot be blank.")
     try:
+        lock_command_namespace(db, account.streamer_id)
         request = db.query(SlotRequest).filter(
             SlotRequest.id == request_id,
             SlotRequest.streamer_id == account.streamer_id,
@@ -264,6 +271,10 @@ def rename_pending_request(request_id: int, payload: RenamePendingRequest,
             raise HTTPException(409, "Only pending requests can be edited.")
         if name == request.slot_name:
             return {"success": True, "request": serialize_request(request)}
+        from backend.app.services.builtin_chat_commands import read_slot_settings
+        settings = read_slot_settings(db, account.streamer_id)
+        if settings and settings.prevent_duplicate_slots and duplicate_pending_slot(db, account.streamer_id, name, exclude_id=request.id):
+            raise HTTPException(409, "This slot is already in the queue.")
         previous = request.slot_name
         request.slot_name = name
         record_audit_log(db, streamer_id=account.streamer_id,

@@ -1,7 +1,7 @@
 """Deliver queued Discord notifications using the existing connected bot.
 
-Retries are bounded. Send is at-least-once: a crash after Discord accepts a
-message but before the database commit can cause a duplicate on recovery.
+Legacy notices retain bounded retries. New economy notices never blindly
+retry a send whose outcome is uncertain.
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -13,12 +13,13 @@ from sqlalchemy import or_
 from backend.app.database.connection import SessionLocal
 from backend.app.models.notification_delivery import NotificationDelivery
 from backend.app.models.streamer import Streamer
+from backend.app.services.shop_notifications import batch_due_rewards, current_destination, POINTS, PURCHASE
 
 logger = logging.getLogger(__name__)
 
 
 def attach_notification_worker(bot: discord.Client):
-    @tasks.loop(seconds=10)
+    @tasks.loop(seconds=1)
     async def deliver_pending_notifications():
         # Claim one eligible record before making an external API call.
         db = SessionLocal()
@@ -28,6 +29,19 @@ def attach_notification_worker(bot: discord.Client):
         content = None
         try:
             now = datetime.now(timezone.utc)
+            db.query(NotificationDelivery).filter(
+                NotificationDelivery.event_type.in_((POINTS, PURCHASE)),
+                NotificationDelivery.status == "sending",
+                NotificationDelivery.next_retry_at <= now,
+            ).update({"status": "uncertain", "last_error": "Send interrupted; not automatically retried."}, synchronize_session=False)
+            db.commit()
+            # Commit batch construction before claiming a delivery. Bounded work
+            # keeps reward bursts from starving ordinary notifications.
+            for _ in range(5):
+                if not batch_due_rewards(db, now):
+                    db.rollback()
+                    break
+                db.commit()
             delivery = db.query(NotificationDelivery).join(
                 Streamer, Streamer.id == NotificationDelivery.streamer_id
             ).filter(
@@ -45,8 +59,15 @@ def attach_notification_worker(bot: discord.Client):
                 delivery.last_error = "Notification guild no longer matches streamer configuration."
                 db.commit()
                 return
+            if not current_destination(db, delivery):
+                delivery.status = "cancelled"
+                delivery.last_error = "Notification settings changed or disabled."
+                db.commit()
+                return
             delivery.status = "sending"
             delivery.attempts += 1
+            if delivery.event_type in (POINTS, PURCHASE):
+                delivery.next_retry_at = now + timedelta(minutes=5)
             delivery_id = delivery.id
             guild_id = int(delivery.destination_guild_id)
             channel_id = int(delivery.destination_channel_id)
@@ -89,7 +110,11 @@ def attach_notification_worker(bot: discord.Client):
                 delivery.last_error = None
             else:
                 delivery.last_error = send_error
-                if delivery.attempts >= delivery.max_attempts:
+                if delivery.event_type in (POINTS, PURCHASE):
+                    # A transport failure can occur after acceptance by Discord.
+                    # Do not automatically resend an uncertain new economy notice.
+                    delivery.status = "uncertain"
+                elif delivery.attempts >= delivery.max_attempts:
                     delivery.status = "failed"
                 else:
                     delivery.status = "pending"

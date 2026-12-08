@@ -13,6 +13,7 @@ from backend.app.models.streamer import Streamer
 from backend.app.services.kick_webhook_service import verify_kick_webhook
 from backend.app.services.kick_token_service import get_valid_kick_credentials
 from backend.app.services.kick_chat_service import send_kcms_chat_reply
+from backend.app.services.mixed_chat_delivery import send_mixed_reply, trial_enabled
 from backend.app.models.platform_kick_bot import PlatformKickBot
 from backend.app.services.kick_command_service import handle_signup
 from backend.app.services.custom_chat_commands import handle_custom_command
@@ -24,6 +25,9 @@ from backend.app.services.webhook_delivery_guard import fresh_timestamp, claim_c
 from backend.app.services.community_points_service import (
     get_user_points, get_user_rank, get_leaderboard,
 )
+from backend.app.services.shop_chat_reply import compose_shop_reply, send_shop_reply, delivery_ack
+from backend.app.services.live_feature_policy import disabled_live_features
+from backend.app.services.shop_notifications import stage_reward_notice
 from backend.app.services.community_shop_service import (
     get_shop_items, purchase_shop_item,
 )
@@ -89,18 +93,32 @@ async def process_chat_message(db, streamer, payload, message_id):
     if platform_bot and str(sender.get("user_id")) == str(platform_bot.kick_user_id):
         return
 
+    disabled_live = disabled_live_features(db, streamer.id)
+
     # Reward only ordinary viewer messages; never interfere with existing command processing.
     if not message.startswith("!") and reward_sender_allowed(
         sender.get("user_id"), credentials["kick_user_id"], streamer.slug, get_settings().APP_ENV
     ):
         try:
-            with timed_stage("economy_rewards"):
+            if "points-shop" in disabled_live:
+                rules = None
+            else:
                 rules = load_rules(db, streamer.id)
-                if (rules.chat_enabled and rules.chat_points) or (rules.daily_enabled and rules.daily_points):
+            with timed_stage("economy_rewards"):
+                if rules and ((rules.chat_enabled and rules.chat_points) or (rules.daily_enabled and rules.daily_points)):
                     # Same checkout, no savepoint for disabled tenants. This is before
                     # any command/giveaway side effects; a failed grant cannot block them.
                     savepoint = db.begin_nested()
-                    if award_chat(db, streamer.id, sender, message, message_id, rules=rules):
+                    awards = award_chat(db, streamer.id, sender, message, message_id, rules=rules)
+                    if awards:
+                        try:
+                            with db.begin_nested():
+                                staged = stage_reward_notice(db, streamer.id, username, message_id, awards, rules.chat_interval_seconds)
+                                db.flush()
+                                if 'daily' in awards:
+                                    logger.info("Daily reward notice staging for streamer %s: %s", streamer.id, staged)
+                        except Exception:
+                            logger.warning("Reward notification queueing failed for streamer %s", streamer.id)
                         savepoint.commit()
                         db.commit()
                     else:
@@ -114,6 +132,11 @@ async def process_chat_message(db, streamer, payload, message_id):
     slot_settings = get_slot_settings(db, streamer.id)
     configs = load_builtin_commands(db, streamer.id, slot_settings)
     builtin = resolve_builtin(configs, command_word)
+    shop_attempt = command_word == "!shop" or bool(builtin and builtin["key"] == "shop")
+    shop_trace = shop_attempt and get_settings().APP_ENV == "development" and streamer.slug == "development"
+    trace_logger = logging.getLogger("uvicorn.error")
+    if shop_trace:
+        trace_logger.info("Shop command received for streamer %s; resolved=%s", streamer.id, bool(builtin and builtin["key"] == "shop"))
     # Keep the pre-existing shop-before-slot precedence for any legacy collision.
     # New collisions are rejected by every dashboard configuration writer.
     if builtin and builtin['key'] == 'slot' and shop_command_item is not None:
@@ -121,7 +144,7 @@ async def process_chat_message(db, streamer, payload, message_id):
 
     # Confirm a pending 30-second winner claim, including when the winner is
     # the broadcaster in our development workspace. Do not reply to claim messages.
-    if confirm_from_chat(db, streamer.id, sender.get("user_id"), username):
+    if "giveaways" not in disabled_live and confirm_from_chat(db, streamer.id, sender.get("user_id"), username):
         logger.info("Winner chat confirmation received for streamer %s", streamer.id)
 
     if str(sender.get("user_id")) == str(credentials["kick_user_id"]):
@@ -197,6 +220,8 @@ async def process_chat_message(db, streamer, payload, message_id):
                 and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_COMMAND_TEST") == "1"
             )
         ):
+            if shop_trace:
+                trace_logger.info("Shop command excluded by broadcaster policy for streamer %s", streamer.id)
             return
 
 
@@ -207,13 +232,15 @@ async def process_chat_message(db, streamer, payload, message_id):
             known_commands.update(triggers(config))
     # Retired default names do not silently activate a different command.
     if builtin is None and command_word in RESERVED_DEFAULTS - FIXED:
+        if shop_trace:
+            trace_logger.info("Shop default trigger is not configured for streamer %s", streamer.id)
         return
 
     if shop_command_item is not None:
         known_commands.add(command_word)
 
     giveaway_response = None
-    if command_word not in known_commands:
+    if "giveaways" not in disabled_live and command_word not in known_commands:
         giveaway_response = enter_giveaway(
             db=db,
             streamer_id=streamer.id,
@@ -239,11 +266,21 @@ async def process_chat_message(db, streamer, payload, message_id):
     argument = parts[1].strip() if len(parts) > 1 else ""
     settings = slot_settings
     fields = {}
+    split_eligible = bool(builtin and builtin.get("response"))
     if builtin is not None:
         # Apply enabled, permission and shared alias cooldown BEFORE any side effects.
         if not can_invoke_builtin(db, streamer.id, builtin, sender, credentials["kick_user_id"]):
+            if builtin['key'] == 'shop' and shop_trace:
+                trace_logger.info("Shop command not permitted for streamer %s (enabled/permission/cooldown)", streamer.id)
             return
         command = settings.slot_command.lower() if builtin['key'] == 'slot' else SPECS[builtin['key']][0]
+
+    if "points-shop" in disabled_live and (command in {"!points", "!rank", "!top", "!shop", "!buy"} or shop_command_item is not None):
+        if command == "!shop" and shop_trace:
+            trace_logger.info("Shop command disabled by live policy for streamer %s", streamer.id)
+        return
+    if "slot-queue" in disabled_live and (command == "!queue" or (builtin and builtin['key'] == 'slot') or command == settings.slot_command.lower()):
+        return
 
     if command == "!ping":
         response = "Pong! Kick Community Manager is online."
@@ -287,27 +324,28 @@ async def process_chat_message(db, streamer, payload, message_id):
             response = "Top members: " + fields['leaderboard']
 
     elif command == "!shop":
-        items = get_shop_items(db, streamer.id)
-        if not items:
-            response = "The community shop is currently empty."
+        response, shop_link = compose_shop_reply(db, streamer, get_settings(), builtin, username, argument)
+        broadcaster_id = (payload.get("broadcaster") or {}).get("user_id")
+        if broadcaster_id is not None:
+            if shop_trace:
+                trace_logger.info("Shop reply dispatch for streamer %s; link_present=%s; length=%s", streamer.id, bool(shop_link), len(response))
+            result = await send_shop_reply(send_kcms_chat_reply, db, streamer.id, int(broadcaster_id), response, shop_link)
+            if shop_trace:
+                trace_logger.info("Shop reply acknowledgement for streamer %s: %s", streamer.id, delivery_ack(result))
         else:
-            entries = [
-                f"{item.name}: {item.price} points"
-                for item in items[:8]
-            ]
-            fields['items'] = " | ".join(entries)
-            response = "Community shop: " + fields['items']
+            logger.warning("Shop reply missing broadcaster for streamer %s", streamer.id)
+        return
 
     elif command == "!buy":
         response = (
-            purchase_shop_item(db, streamer.id, username, argument)
+            purchase_shop_item(db, streamer.id, username, argument, notify=True, kick_message_id=message_id)
             if argument
             else f"Usage: {configs['buy']['name']} <item name>"
         )
 
     elif shop_command_item is not None and command != "!buy":
         response = purchase_shop_item(
-            db, streamer.id, username, shop_command_item.name
+            db, streamer.id, username, shop_command_item.name, notify=True, kick_message_id=message_id
         )
 
     elif command == "!queue":
@@ -329,6 +367,9 @@ async def process_chat_message(db, streamer, payload, message_id):
         )
 
     else:
+        if "commands" in disabled_live:
+            return
+        split_eligible = True
         response = handle_custom_command(
             db, streamer.id, message, sender, credentials["kick_user_id"]
         )
@@ -337,7 +378,7 @@ async def process_chat_message(db, streamer, payload, message_id):
 
     # Kick may retry a webhook after a network timeout. The queue already
     # accepted this message; do not create an extra "duplicate" chat reply.
-    if response == "This slot request was already received.":
+    if response in ("This slot request was already received.", "This purchase was already received."):
         return
     response = render_builtin_response(builtin, response, username, argument, fields)
 
@@ -346,12 +387,14 @@ async def process_chat_message(db, streamer, payload, message_id):
     if broadcaster_id is None:
         return
 
-    await send_kcms_chat_reply(
-        db=db,
-        broadcaster_user_id=int(broadcaster_id),
-        message=response,
-
-    )
+    if split_eligible and trial_enabled(streamer, get_settings()):
+        await send_mixed_reply(send_kcms_chat_reply, db, int(broadcaster_id), response, enabled=True)
+    else:
+        await send_kcms_chat_reply(
+            db=db,
+            broadcaster_user_id=int(broadcaster_id),
+            message=response,
+        )
 
 
 @router.post("/webhooks/kick")

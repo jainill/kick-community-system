@@ -9,14 +9,67 @@ from backend.app.core.production_safety import (
 from fastapi.responses import JSONResponse
 from backend.app.core.config import get_settings
 import asyncio
+import logging
 from contextlib import asynccontextmanager
+
+async def registration_retention_loop():
+    from backend.app.database.connection import SessionLocal
+    from backend.app.services.community_registration import cleanup
+    def purge():
+        with SessionLocal() as db:
+            cleanup(db)
+            from datetime import datetime, timedelta, timezone
+            from backend.app.models.notification_delivery import NotificationDelivery
+            from backend.app.services.shop_notifications import STAGE
+            db.query(NotificationDelivery).filter(NotificationDelivery.event_type==STAGE,
+                NotificationDelivery.status.in_(['batched','cancelled']),
+                NotificationDelivery.created_at < datetime.now(timezone.utc)-timedelta(days=7)).delete(synchronize_session=False)
+            db.commit()
+    while True:
+        try:
+            await asyncio.to_thread(purge)
+        except Exception:
+            logging.getLogger(__name__).warning('Registration retention cleanup failed')
+        await asyncio.sleep(3600)
+
+async def owner_security_digest_loop():
+    from backend.app.database.connection import SessionLocal
+    from backend.app.services.owner_security_digest import dispatch_security_digest
+    def send():
+        with SessionLocal() as db: dispatch_security_digest(db, get_settings())
+    while True:
+        try:
+            await asyncio.to_thread(send)
+        except Exception:
+            logging.getLogger(__name__).warning('Security digest processing failed')
+        await asyncio.sleep(60)
+
+async def service_expiration_loop():
+    from backend.app.database.connection import SessionLocal
+    from backend.app.services.service_policy import enforce_expirations
+    def enforce():
+        with SessionLocal() as db: enforce_expirations(db)
+    while True:
+        try:
+            await asyncio.to_thread(enforce)
+        except Exception:
+            logging.getLogger(__name__).warning('Service expiration check failed')
+        await asyncio.sleep(30)
 
 @asynccontextmanager
 async def lifespan(app):
     from backend.app.services.chat_timer_worker import run_timers
     from backend.app.services.kick_chat_transport import kick_chat_pool
     from backend.app.services.kick_webhook_service import preload_kick_public_key
+    from backend.app.services.community_registration import RegistrationAccessLogFilter
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, RegistrationAccessLogFilter) for f in access_logger.filters):
+        access_logger.addFilter(RegistrationAccessLogFilter())
     validate_production_settings(get_settings())
+    from backend.app.services.platform_access_security import validate_owner_security
+    validate_owner_security(get_settings())
+    from backend.app.services.registration_vpn import vpn_mode
+    vpn_mode(get_settings())
     async with kick_chat_pool():
         await preload_kick_public_key()
         from backend.app.services.timer_process_guard import timer_process_guard, guarded_timer_loop
@@ -24,10 +77,28 @@ async def lifespan(app):
         with timer_process_guard(engine, get_settings().APP_ENV == "production") as guard:
             task = asyncio.create_task(guarded_timer_loop(run_timers, guard))
             app.state.kcms_chat_timer_task = task
+            retention_task = asyncio.create_task(registration_retention_loop())
+            expiry_task = asyncio.create_task(service_expiration_loop())
+            digest_task = asyncio.create_task(owner_security_digest_loop())
             try:
                 yield
             finally:
+                digest_task.cancel()
+                expiry_task.cancel()
+                retention_task.cancel()
                 task.cancel()
+                try:
+                    await digest_task
+                except asyncio.CancelledError:
+                    pass
+                try:
+                    await expiry_task
+                except asyncio.CancelledError:
+                    pass
+                try:
+                    await retention_task
+                except asyncio.CancelledError:
+                    pass
                 try:
                     await task
                 except asyncio.CancelledError:
@@ -57,7 +128,11 @@ async def production_browser_guard(request: Request, call_next):
         request.method, request.url.path, request.headers.get("origin"), settings.cors_origins()
     ):
         return JSONResponse({"detail": "Request not allowed."}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path == "/platform" or request.url.path.startswith("/platform/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 app.add_middleware(
@@ -134,4 +209,18 @@ app.include_router(onboarding_router)
 from backend.app.api.config_transfer import router as config_transfer_router
 app.include_router(config_transfer_router)
 
+from backend.app.api.owner_control import router as owner_control_router
+app.include_router(owner_control_router)
 
+from backend.app.api.community_registration import router as community_registration_router
+app.include_router(community_registration_router)
+
+from backend.app.api.public_shop import router as public_shop_router
+app.include_router(public_shop_router)
+
+from backend.app.api.economy_notifications import router as economy_notifications_router
+app.include_router(economy_notifications_router)
+
+
+from backend.app.api.obs_overlays import router as obs_overlays_router
+app.include_router(obs_overlays_router)

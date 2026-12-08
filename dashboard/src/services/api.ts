@@ -169,14 +169,22 @@ export type Giveaway = {
   created_at: string | null;
   ended_at: string | null;
   draw_count?: number;
+  latest_draw_id?:number;
+  winner_records?: {draw_id:number;draw_method:string;drawn_at:string;winners:{user_id:number;kick_username:string;rainbet_username:string|null}[]}[];
 };
 
-export async function getGiveawayHistory(): Promise<{
+export async function getGiveawayHistory(includeDraws=false): Promise<{
   success: boolean;
   total: number;
   giveaways: Giveaway[];
 }> {
-  const response = await api.get("/giveaways/history");
+  const response = await api.get("/giveaways/history",{params:{include_draws:includeDraws}});
+  return response.data;
+}
+
+export type GiveawayPrize = {draw_id:number;user_id:number;giveaway_id:number;kick_username:string;rainbet_username:string|null;amount:string;unit:string;confirmed_at:string|null;draw_method:string|null;notification:string};
+export async function getGiveawayPrizeHistory(offset=0,limit=50):Promise<{total:number;records:GiveawayPrize[]}> {
+  const response = await api.get("/giveaways/prize-history", {params:{offset,limit}});
   return response.data;
 }
 
@@ -215,8 +223,8 @@ export async function endGiveaway(giveawayId: number) {
   return response.data;
 }
 
-export async function drawGiveawayWinner(giveawayId: number, winnerCount = 1) {
-  const response = await api.post(`/giveaways/${giveawayId}/draw`, { winner_count: winnerCount });
+export async function drawGiveawayWinner(giveawayId: number, winnerCount = 1, requestId?:string, expectedPreviousDrawId?:number) {
+  const response = await api.post(`/giveaways/${giveawayId}/draw`, { winner_count: winnerCount, request_id: requestId, expected_previous_draw_id:expectedPreviousDrawId });
   return response.data;
 }
 
@@ -254,6 +262,8 @@ export type PointsTransaction = {
   created_at: string | null;
 };
 
+export type ShopLimitPeriod = "lifetime" | "daily" | "weekly" | "monthly";
+
 export type ShopItem = {
   id: number;
   name: string;
@@ -263,6 +273,7 @@ export type ShopItem = {
   enabled: boolean;
   purchase_command: string | null;
   per_user_limit: number | null;
+  per_user_limit_period: ShopLimitPeriod;
   global_purchase_limit: number | null;
   options: Record<string, unknown> | unknown[] | null;
   created_at: string | null;
@@ -276,6 +287,7 @@ export type ShopItemInput = {
   enabled?: boolean;
   purchase_command?: string | null;
   per_user_limit?: number | null;
+  per_user_limit_period?: ShopLimitPeriod;
   global_purchase_limit?: number | null;
   options?: Record<string, unknown> | unknown[] | null;
 };
@@ -435,8 +447,8 @@ export async function restoreGiveawayParticipant(giveawayId: number, userId: num
   const response = await api.delete(`/giveaways/${giveawayId}/exclusions/${userId}`);
   return response.data;
 }
-export async function rerollGiveawayWinner(giveawayId: number, winnerCount = 1) {
-  const response = await api.post(`/giveaways/${giveawayId}/reroll`, { winner_count: winnerCount });
+export async function rerollGiveawayWinner(giveawayId: number, winnerCount = 1, requestId?:string, expectedPreviousDrawId?:number) {
+  const response = await api.post(`/giveaways/${giveawayId}/reroll`, { winner_count: winnerCount, request_id: requestId, expected_previous_draw_id:expectedPreviousDrawId });
   return response.data;
 }
 
@@ -458,7 +470,7 @@ export type GiveawayClaim = {
   user_id: number;
   kick_username: string;
   rainbet_username: string | null;
-  status: "awaiting" | "expired" | "confirmed" | "paid_recorded";
+  status: "awaiting" | "expired" | "confirmed" | "paid_recorded" | "dismissed";
   deadline: string;
   confirmed_at: string | null;
   payout: { amount: string; unit: string; status: string } | null;
@@ -556,7 +568,7 @@ export type KcmsAuditLog = {
 export async function getAuditLogHistory(mode: "platform" | "streamer", streamerId?: number) {
   const endpoint = mode === "platform" ? "/platform/audit-logs" : "/dashboard/audit-logs";
   const response = await api.get<{success: boolean; audit_logs: KcmsAuditLog[]}>(endpoint, {
-    params: mode === "platform" && streamerId ? {streamer_id: streamerId, limit: 200} : {limit: 200},
+    params: mode === "streamer" ? {limit: 200, major_only: false} : streamerId ? {streamer_id: streamerId, limit: 200} : {limit: 200},
   });
   return response.data.audit_logs;
 }
@@ -598,5 +610,10 @@ export async function updateTeamPermissions(accountId: number, tabs: string[]) {
 
 export async function resetTeamPassword(accountId: number, password: string) {
   const response = await api.post(`/dashboard/accounts/${accountId}/reset-password`, { password });
+  return response.data;
+}
+
+export async function dismissExpiredGiveawayClaim(draw_id: number, user_id: number) {
+  const response = await api.post("/giveaways/dismiss-expired-claim", {draw_id, user_id});
   return response.data;
 }

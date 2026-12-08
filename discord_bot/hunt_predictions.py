@@ -1,3 +1,4 @@
+from backend.app.services.live_feature_policy import live_enabled
 """Persistent Discord buttons and modal guesses for KCMS bonus hunts.
 
 The backend creates events; this worker publishes them using the connected Discord
@@ -67,6 +68,9 @@ class GuessModal(discord.ui.Modal):
             if not event or event.status != "open" or not streamer or not streamer.is_active or str(streamer.discord_guild_id) != event.guild_id:
                 await interaction.followup.send("Predictions are closed.", ephemeral=True)
                 return
+            if not live_enabled(db, event.streamer_id, "predictions"):
+                await interaction.followup.send("Predictions are temporarily unavailable.", ephemeral=True)
+                return
             if interaction.guild_id != int(event.guild_id):
                 await interaction.followup.send("This prediction belongs to another Discord server.", ephemeral=True)
                 return
@@ -111,7 +115,7 @@ class PredictionView(discord.ui.View):
                 db = SessionLocal()
                 try:
                     event = db.query(HuntPrediction).filter_by(id=prediction_id).first()
-                    if not event or event.status != "open" or interaction.guild_id != int(event.guild_id):
+                    if not event or event.status != "open" or interaction.guild_id != int(event.guild_id) or not live_enabled(db, event.streamer_id, "predictions"):
                         await interaction.response.send_message("Predictions are closed or unavailable.", ephemeral=True)
                         return
                     previous = existing_guess_value(db, event, interaction.user.id, kind)
@@ -136,6 +140,8 @@ def active_prediction_id(guild_id, channel_id):
         if len(events) != 1:
             return None
         event = events[0]
+        if not live_enabled(db, event.streamer_id, "predictions"):
+            return None
         setting = db.query(SystemSetting).filter_by(streamer_id=event.streamer_id,
             category="hunt_predictions", key="discord_channel_id").first()
         return event.id if setting and str(setting.value) == str(channel_id) else None
@@ -239,6 +245,8 @@ def attach_hunt_prediction_worker(bot: discord.Client):
                 streamer = db.query(Streamer).filter_by(id=event.streamer_id).first() if event else None
                 hunt = db.query(BonusHunt).filter_by(id=event.hunt_id, streamer_id=event.streamer_id).first() if event else None
                 if not event or not streamer or not streamer.is_active or str(streamer.discord_guild_id) != event.guild_id or not hunt:
+                    continue
+                if mode == "publish" and not live_enabled(db, event.streamer_id, "predictions"):
                     continue
                 if mode == "publish" and event.status == "publishing":
                     channel = await _get_channel(bot, event.guild_id, event.channel_id)

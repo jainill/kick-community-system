@@ -66,6 +66,8 @@ def get_current_dashboard_user(
             detail="The streamer service is inactive.",
         )
 
+    from backend.app.services.service_policy import enforce_dashboard_policy
+    enforce_dashboard_policy(db, account.streamer_id, request.url.path)
     # Enforce Owner-configured dashboard tab grants at the API boundary.
     enforce_tab_access(account, request.url.path)
     return account

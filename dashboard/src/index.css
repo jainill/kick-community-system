@@ -809,3 +809,9 @@ form input:focus { border-color: var(--volt); }
   .table-wrapper, .kcms-command-list, .b12-history-list, .b12-queue, .b12-pair-grid,
   .b12-switcher, .b12-rounds, .kcms-bounded-list { max-height: min(340px, 60vh); }
 }
+
+/* StreamVolt approved brand artwork; dashboard palette unchanged. */
+.streamvolt-brand img {display:block;max-width:100%;height:auto;}
+.streamvolt-brand .streamvolt-wordmark {width:190px;}
+.streamvolt-brand .streamvolt-mark {display:none;width:36px;}
+@media(max-width:740px){.kcms-sidebar-v2 .streamvolt-brand .streamvolt-wordmark{display:none}.kcms-sidebar-v2 .streamvolt-brand .streamvolt-mark{display:block}}

@@ -32,5 +32,5 @@ function openDialog(title: string, message: string, choices: Choice[], initial?:
 }
 export async function uiConfirm(message: string):Promise<boolean>{return (await openDialog('Confirm action',message,[{label:'Confirm',value:'yes',destructive:/delete|remove|clear|suspend|disconnect|reset|revoke|end this|refund/i.test(message)}]))==='yes';}
 export async function uiPrompt(message:string,initial=''):Promise<string|null>{return openDialog('Enter information',message,[{label:'Continue',value:'ok'}],initial);}
-export async function uiAlert(message:string):Promise<void>{await openDialog('KCMS notice',message,[{label:'OK',value:'ok'}]);}
+export async function uiAlert(message:string):Promise<void>{await openDialog('StreamVolt notice',message,[{label:'OK',value:'ok'}]);}
 export async function uiSlotChoice(slot:{name:string;username:string;count:number},allowActions=true):Promise<'complete'|'remove'|null>{const result=await openDialog('Selected slot','',allowActions?[{label:'Remove & Complete',value:'complete'},{label:'Remove',value:'remove',destructive:true}]:[],undefined,slot);return result==='complete'||result==='remove'?result:null;}

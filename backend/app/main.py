@@ -15,7 +15,11 @@ from contextlib import asynccontextmanager
 async def registration_retention_loop():
     from backend.app.database.connection import SessionLocal
     from backend.app.services.community_registration import cleanup
+    from backend.app.services.operational_retention import cleanup_operational
+    from datetime import datetime, timezone
+    last_operational_day = None
     def purge():
+        nonlocal last_operational_day
         with SessionLocal() as db:
             cleanup(db)
             from datetime import datetime, timedelta, timezone
@@ -25,6 +29,12 @@ async def registration_retention_loop():
                 NotificationDelivery.status.in_(['batched','cancelled']),
                 NotificationDelivery.created_at < datetime.now(timezone.utc)-timedelta(days=7)).delete(synchronize_session=False)
             db.commit()
+            day = datetime.now(timezone.utc).date()
+            if last_operational_day != day:
+                counts = cleanup_operational(db)
+                last_operational_day = day
+                if any(counts.values()):
+                    logging.getLogger(__name__).info('StreamVolt operational retention: %s', counts)
     while True:
         try:
             await asyncio.to_thread(purge)

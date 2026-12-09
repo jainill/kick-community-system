@@ -117,7 +117,7 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
           {selected.key==="slot"&&<p className="kcms-command-hint">The primary trigger and enabled status are shared with Slot Queue. Its existing slot-request cooldown and Discord notification settings are unchanged.</p>}
           {selected.key==="buy"&&<p className="kcms-command-hint">This controls the general purchase command. Individual shop-item purchase commands remain separate.</p>}
           <label className="kcms-command-toggle"><input type="checkbox" role="switch" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Command enabled</label>
-          <div className="kcms-command-preview"><span className="kcms-mini-label">KICK CHAT PREVIEW · EXAMPLE DATA</span>{form.enabled?<><p><strong>Viewer_01:</strong> {form.name}{selected.key==="buy"?" Example reward":selected.key==="slot"?" Example slot":""}</p><p><strong>KCMS Bot:</strong> {example}</p></>:<p>Command disabled. No command response.</p>}</div>
+          <div className="kcms-command-preview"><span className="kcms-mini-label">KICK CHAT PREVIEW · EXAMPLE DATA</span>{form.enabled?<><p><strong>Viewer_01:</strong> {form.name}{selected.key==="buy"?" Example reward":selected.key==="slot"?" Example slot":""}</p><p><strong>StreamVolt Bot:</strong> {example}</p></>:<p>Command disabled. No command response.</p>}</div>
           <div className="table-actions kcms-command-form-actions"><button className="nv-neutral-button" type="button" onClick={restore}>Restore Default</button><button className="action-button" type="button" onClick={()=>void save()}>{busy?"Saving…":"Save Changes"}</button></div>
         </fieldset>}
       </section>

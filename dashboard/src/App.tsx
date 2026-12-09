@@ -984,7 +984,7 @@ function App() {
     return (
       <main className="dashboard">
         <aside className="sidebar kcms-sidebar-v2">
-          <div className="brand">KICK<span>MANAGER</span></div>
+          <div className="brand streamvolt-brand"><img className="streamvolt-wordmark" src="/streamvolt-logo.png" alt="StreamVolt"/><img className="streamvolt-mark" src="/streamvolt-icon.png" alt="" aria-hidden="true"/></div>
           <div className="sidebar-label">WORKSPACE</div>
           {(platform || staffCan("overview")) && <button className={`nav-item ${page === "overview" ? "active" : ""}`} onClick={() => {setPage("overview");setSelectedStreamer(null);}}><LayoutDashboard size={18} aria-hidden="true"/> Overview</button>}
           {platform ? (
@@ -2029,7 +2029,7 @@ function App() {
   return (
     <main className="login-page">
       <section className="login-panel">
-        <div className="brand">KICK<span>MANAGER</span></div>
+        <div className="brand streamvolt-brand"><img className="streamvolt-wordmark" src="/streamvolt-logo.png" alt="StreamVolt"/><img className="streamvolt-mark" src="/streamvolt-icon.png" alt="" aria-hidden="true"/></div>
         <div className="eyebrow">COMMUNITY MANAGEMENT PLATFORM</div>
         <h1>Welcome back.</h1>
         <p className="subtitle">

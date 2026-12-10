@@ -740,7 +740,7 @@ form input:focus { border-color: var(--volt); }
 
 
 /* Batch 27.1A.1: local notification form alignment and prediction winner cards. */
-.kcms-notification-form { display: grid; gap: 16px; max-width: 760px; width: 100%; margin-top: 16px; }
+.kcms-notification-form { display: grid; gap: 16px; width: 100%; margin-top: 16px; }
 .kcms-notification-form > label { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
 .kcms-notification-form select, .kcms-notification-form input, .kcms-notification-form textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
 .kcms-notification-form textarea { resize: vertical; min-height: 100px; }
@@ -787,7 +787,7 @@ form input:focus { border-color: var(--volt); }
 .kcms-command-studio .kcms-command-card-selected { border-color:var(--border); }
 .kcms-command-studio .kcms-command-variables { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
 .kcms-command-studio .kcms-command-variables button { font-size:12px; padding:5px 8px; color:var(--volt); }
-.kcms-command-studio .kcms-command-preview { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px; overflow-wrap:anywhere; }
+.kcms-command-studio .kcms-command-preview { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px; overflow-wrap:anywhere; margin-top: 12px }
 .kcms-command-studio .kcms-command-preview p { margin:8px 0 0; white-space:pre-wrap; }
 .kcms-command-studio .kcms-command-preview strong,.kcms-command-studio .kcms-command-notice { color:var(--volt); }
 .kcms-command-studio .kcms-command-form-actions { border-top:1px solid var(--border); margin-top:16px; padding-top:15px; justify-content:space-between; flex-wrap:wrap; gap:8px; }

@@ -73,7 +73,7 @@ export default function LiveKickChat({ canSend }: { canSend: boolean }) {
           {error && <p className="kcms-chat-error">{error}</p>}
           {canSend ? (
             <form className="kcms-chat-send" onSubmit={submit}>
-              <input aria-label="Send chat message" maxLength={500} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Send as KCMSChatBot" />
+              <input aria-label="Send chat message" style={{marginTop: 0}} maxLength={500} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Send as KCMSChatBot" />
               <button type="submit" disabled={sending || !draft.trim()}>{sending ? "..." : "Send"}</button>
             </form>
           ) : <p className="kcms-chat-muted kcms-chat-footer">Read-only for moderators</p>}

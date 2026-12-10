@@ -19,7 +19,7 @@ html,body,#root{min-width:320px;min-height:100%;background:var(--bg);color:var(-
 .dashboard>.sidebar>*{flex-shrink:0}
 .dashboard>.kcms-live-layout{height:100%;min-height:0;min-width:0;overflow:hidden}
 .dashboard>.kcms-live-layout>.main-content{height:100%;min-height:0;min-width:0;max-width:none;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
-.topbar{background:var(--header);border-color:var(--border);gap:12px;flex-wrap:wrap;padding:12px 0 20px}
+.topbar{border-color:var(--border);gap:12px;flex-wrap:wrap;padding:12px 0 20px}
 .kcms-sidebar-v2 .nav-item svg{color:var(--text-muted)}
 .kcms-sidebar-v2 .nav-item.active,.kcms-sidebar-v2 .nav-item[aria-current=page]{color:var(--volt);background:var(--selected);border-color:var(--border)}
 .kcms-sidebar-v2 .nav-item.active svg{color:var(--volt)}

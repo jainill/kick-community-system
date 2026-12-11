@@ -1,3 +1,5 @@
+import { useDashboardTab } from "../services/useDashboardRoute";
+import { ResponsiveTable } from "./UiControls";
 import AnimatedValue from "./AnimatedValue";
 import { uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
@@ -19,7 +21,8 @@ export default function HuntPredictionsPanel({huntId, huntTitle}:{huntId:number;
   const [data,setData]=useState<Data|null>(null);
   const [editKey,setEditKey]=useState("");
   const [editValue,setEditValue]=useState("");
-  const [tab,setTab]=useState<"balance"|"highest_x">("balance");
+  const [tab,setTab]=useDashboardTab<"balance"|"highest_x">("category", "balance", value=>value.replace("_","-"), value=>value==="highest-x"?"highest_x":"balance");
+  useEffect(()=>{setEditKey("");},[tab]);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const url=`/bonus-hunts/${huntId}/predictions`;
@@ -30,7 +33,7 @@ export default function HuntPredictionsPanel({huntId, huntTitle}:{huntId:number;
     catch(e){if(read.isCurrent()&&!silent)setNotice(message(e));}finally{read.finish();}
   }
   function message(e:unknown){const err=e as {response?:{data?:{detail?:string}}};const d:unknown=err.response?.data?.detail;return typeof d==="string"?d:"Request failed. Check your backend.";}
-  useEffect(()=>{setData(null);setNotice("");setEditKey("");setEditValue("");setTab("balance");void refresh();
+  useEffect(()=>{setData(null);setNotice("");setEditKey("");setEditValue("");void refresh();
     const update=async()=>{if(document.hidden)return;await refresh(true,true);};
     const timer=window.setInterval(()=>void update(),2000);
     const visible=()=>{if(!document.hidden)void update();};
@@ -69,9 +72,9 @@ export default function HuntPredictionsPanel({huntId, huntTitle}:{huntId:number;
       </section>)}</div>}
       <div className="content-card" style={{marginTop:12}}><div className="section-heading"><h4>Submitted guesses</h4></div>
         <div className="kcms-prediction-tabs" role="tablist" aria-label="Prediction category"><button role="tab" aria-selected={tab==="balance"} className={tab==="balance"?"action-button":"secondary-button"} onClick={()=>{setTab("balance");setEditKey("")}}>Balance ({(data?.guesses??[]).filter(g=>g.category==="balance").length})</button><button role="tab" aria-selected={tab==="highest_x"} className={tab==="highest_x"?"action-button":"secondary-button"} onClick={()=>{setTab("highest_x");setEditKey("")}}>Highest X ({(data?.guesses??[]).filter(g=>g.category==="highest_x").length})</button></div>
-        <div className="table-wrapper"><table className="streamer-table nv-guess-table" style={{width:"100%"}}><colgroup><col className="nv-guess-index"/><col className="nv-guess-member"/><col className="nv-guess-value"/><col className="nv-guess-action"/></colgroup><thead><tr><th>#</th><th>Member</th><th>Guess</th>{target != null ? <th>Difference ↑</th> : <th>Action</th>}</tr></thead><tbody>
+        <div className="table-wrapper"><ResponsiveTable className="streamer-table nv-guess-table" style={{width:"100%"}}><colgroup><col className="nv-guess-index"/><col className="nv-guess-member"/><col className="nv-guess-value"/><col className="nv-guess-action"/></colgroup><thead><tr><th>#</th><th>Member</th><th>Guess</th>{target != null ? <th>Difference ↑</th> : <th>Action</th>}</tr></thead><tbody>
           {ranked.map((g,i)=>{const key=`${g.discord_user_id}:${g.category}`;return <tr key={`${key}:${i}`}><td>{i+1}</td><td>{isWinner(g) && <strong>🏆 </strong>}{g.display_name || "Registered member"}</td><td>{target==null&&event.status!=="settled"&&editKey===key?<div className="nv-guess-input"><input aria-label="Correct guess" type="number" min="0" step="0.01" value={editValue} onChange={e=>setEditValue(e.target.value)} /></div>:<span>{formatPrediction(g.value)}{tab==="highest_x"?"x":""}</span>}</td><td>{target != null ? formatPrediction(difference(g)!/10000) : event.status!=="settled"&&<>{editKey===key?<span className="nv-guess-editor"><button className="action-button" disabled={busy||!number2.test(editValue)} onClick={()=>void perform(async()=>{await api.patch(`${url}/guesses/${g.discord_user_id}/${g.category}`,{value:editValue});setEditKey("");},"Guess corrected and audited")}>Save</button><button className="nv-neutral-button" onClick={()=>setEditKey("")}>Cancel</button></span>:<button className="nv-neutral-button" disabled={busy} onClick={()=>{setEditKey(key);setEditValue(formatPrediction(g.value));}}>Edit</button>}</>}</td></tr>})}
-        </tbody></table></div>
+        </tbody></ResponsiveTable></div>
       </div>
 
     </>}

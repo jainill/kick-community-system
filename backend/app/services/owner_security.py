@@ -20,6 +20,18 @@ def ip_cipher(settings):
     return Fernet(settings.OWNER_LOGIN_IP_KEY.get_secret_value().encode())
 
 
+def connection_ip_status(settings):
+    if not settings.OWNER_LOGIN_IP_ENABLED:
+        return "disabled"
+    if not settings.OWNER_LOGIN_IP_KEY:
+        return "configuration_error"
+    try:
+        ip_cipher(settings)
+    except (ValueError, TypeError):
+        return "configuration_error"
+    return "configured_unverified"
+
+
 def encrypt_connection_ip(request, settings):
     # Only use the ASGI client address. Never read arbitrary forwarded headers.
     # Production reverse proxy must be verified before IP collection is enabled.

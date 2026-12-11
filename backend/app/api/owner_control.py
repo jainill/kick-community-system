@@ -15,7 +15,7 @@ from backend.app.models.user import User
 from backend.app.models.kick_connection import KickConnection
 from backend.app.models.owner_security_event import OwnerSecurityEvent
 from backend.app.services.audit_service import record_audit_log
-from backend.app.services.owner_security import cutoff, reveal_ip
+from backend.app.services.owner_security import cutoff, reveal_ip, connection_ip_status
 from backend.app.services.password_service import verify_password
 
 router = APIRouter(prefix="/platform/control", tags=["Platform Control"])
@@ -151,7 +151,7 @@ def security(response: Response, streamer_id: int | None = Query(None,ge=1), off
     if streamer_id is not None: query=query.filter(OwnerSecurityEvent.streamer_id==streamer_id)
     rows=query.order_by(OwnerSecurityEvent.id.desc()).offset(offset).limit(limit).all()
     settings=get_settings()
-    result={"total":query.count(),"ip_enabled":bool(settings.OWNER_LOGIN_IP_ENABLED and settings.OWNER_LOGIN_IP_KEY),"events":[{"id":r.id,"scope":r.scope,"streamer_id":r.streamer_id,"account_id":r.account_id,"successful":r.successful,"connection_ip":reveal_ip(r.encrypted_ip,settings),"created_at":r.created_at} for r in rows]}
+    result={"total":query.count(),"ip_enabled":bool(settings.OWNER_LOGIN_IP_ENABLED and settings.OWNER_LOGIN_IP_KEY),"ip_status":connection_ip_status(settings),"events":[{"id":r.id,"scope":r.scope,"streamer_id":r.streamer_id,"account_id":r.account_id,"successful":r.successful,"connection_ip":reveal_ip(r.encrypted_ip,settings),"created_at":r.created_at} for r in rows]}
     audit(db,owner,"platform_login_security_viewed","security_events",streamer_id); db.commit()
     return result
 

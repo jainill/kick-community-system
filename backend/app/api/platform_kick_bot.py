@@ -41,6 +41,25 @@ def status(account: PlatformAccount = Depends(get_current_platform_account), db:
             "scopes": (bot.scopes or "").split() if bot and bot.is_connected else []}
 
 
+@router.post("/refresh-identity")
+async def refresh_identity(account: PlatformAccount = Depends(get_current_platform_account), db: Session = Depends(get_db)):
+    """Explicit owner action; verify the same numeric identity before updating its display name."""
+    try:
+        token, expected_id = await get_platform_bot_token(db)
+        identity = await get_authenticated_kick_account(token)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "Could not verify the connected Kick bot identity.") from exc
+    if str(identity["kick_user_id"]) != str(expected_id):
+        raise HTTPException(409, "Kick identity mismatch. No username updated.")
+    bot = db.query(PlatformKickBot).filter(PlatformKickBot.id == 1).with_for_update().populate_existing().first()
+    if not bot or not bot.is_connected or str(bot.kick_user_id) != str(expected_id):
+        db.rollback()
+        raise HTTPException(409, "Bot connection changed. Retry identity refresh.")
+    bot.kick_username = identity["kick_username"]
+    db.commit()
+    return {"connected": True, "kick_username": identity["kick_username"]}
+
+
 @router.post("/authorize")
 def authorize(account: PlatformAccount = Depends(get_current_platform_account), db: Session = Depends(get_db)):
     settings = require_configuration()
@@ -93,7 +112,7 @@ async def callback(code: str | None = Query(default=None), state: str | None = Q
 
     # Refuse to replace a streamer connection with its own broadcaster account.
     if db.query(Streamer).filter(Streamer.kick_channel_id == identity["kick_user_id"]).first():
-        raise HTTPException(409, "This Kick account is linked as a streamer. Sign into the separate KCMSChatBot account.")
+        raise HTTPException(409, "This Kick account is linked as a streamer. Sign into the separate StreamVoltBot account.")
     bot = db.query(PlatformKickBot).filter(PlatformKickBot.id == 1).with_for_update().first()
     if bot is None:
         bot = PlatformKickBot(id=1)
@@ -137,7 +156,7 @@ async def test_send(streamer_id: int, account: PlatformAccount = Depends(get_cur
         import aiohttp
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
             async with session.post("https://api.kick.com/public/v1/chat",
-                json={"type": "user", "broadcaster_user_id": int(streamer.kick_channel_id), "content": "KCMSChatBot connectivity test."},
+                json={"type": "user", "broadcaster_user_id": int(streamer.kick_channel_id), "content": "StreamVoltBot connectivity test."},
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}) as response:
                 if response.status not in (200, 201):
                     raise RuntimeError(f"Kick rejected the bot-account message (HTTP {response.status}).")

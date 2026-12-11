@@ -1,3 +1,4 @@
+import { ThemedSelect } from "./UiControls";
 import AnimatedValue from "./AnimatedValue";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
@@ -17,14 +18,14 @@ function errorText(e: any, fallback: string): string {
 }
 const previewFields: Record<string, string> = {
   username: "Viewer_01", points: "1250", rank: "3", args: "Example",
-  leaderboard: "1. Viewer_02: 2400 | 2. Viewer_03: 1500 | 3. Viewer_01: 1250",
+  leaderboard: "1 Viewer_02 2400  2 Viewer_03 1500  3 Viewer_01 1250",
   items: "Example reward: 100 points", response: "Original command result",
 };
 const sampleReplies: Record<string, string> = {
   signup: "Your Kick account is registered with this community!",
   points: "@Viewer_01, you have 1250 points.",
   rank: "@Viewer_01, your rank is #3 with 1250 points.",
-  top: "Top members: " + previewFields.leaderboard,
+  top: "Top members  " + previewFields.leaderboard,
   shop: "Community shop: " + previewFields.items,
   buy: "@Viewer_01, purchase successful: Example reward for 100 points. Your reward is pending.",
   slot: "Example slot request accepted.",
@@ -99,7 +100,7 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
           <div className="form-grid">
             <label>Command name<input value={form.name} maxLength={50} onChange={e=>setForm({...form,name:e.target.value})}/></label>
             <label>Aliases (comma-separated)<input value={aliasText} onChange={e=>setAliasText(e.target.value)} placeholder="!balance, !coins"/></label>
-            <label>Who can use it?<select value={form.permission} onChange={e=>setForm({...form,permission:e.target.value as BuiltinConfig["permission"]})}><option value="viewer">Everyone (existing eligibility rules)</option><option value="registered">Approved registered members</option><option value="moderator">Moderator or streamer</option><option value="broadcaster">Streamer only</option></select></label>
+            <label>Who can use it?<ThemedSelect value={form.permission} onChange={e=>setForm({...form,permission:e.target.value as BuiltinConfig["permission"]})}><option value="viewer">Everyone (existing eligibility rules)</option><option value="registered">Approved registered members</option><option value="moderator">Moderator or streamer</option><option value="broadcaster">Streamer only</option></ThemedSelect></label>
             <label>Chat cooldown (seconds)<input type="number" min="0" max="3600" step="1" value={form.cooldown_seconds} onChange={e=>setForm({...form,cooldown_seconds:Number(e.target.value)})}/></label>
           </div>
           <div className="kcms-command-preview" aria-label="Currently active response">
@@ -123,7 +124,7 @@ export default function BuiltinCommandsPanel({refreshKey}: {refreshKey: number})
       </section>
       <section className="content-card kcms-command-library">
         <div className="section-heading"><div><span className="kcms-mini-label">BUILT-IN LIBRARY</span><h3>Commands (<AnimatedValue value={visible.length}/>)</h3></div></div>
-        <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command or alias"/></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label></div>
+        <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command or alias"/></label><label>Status<ThemedSelect value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></ThemedSelect></label></div>
         <div className="kcms-command-list">{visible.map(c=><article key={c.key} className={"kcms-command-card"+(selected?.key===c.key?" kcms-command-card-selected":"")}>
           <div className="kcms-command-card-head"><strong>{c.name}</strong><span className={c.enabled?"kcms-pill-on":"kcms-pill-off"}>{c.enabled?"Enabled":"Off"}</span></div>
           <p>{c.description}</p>{c.aliases.length>0&&<small>Aliases: {c.aliases.join(", ")}</small>}

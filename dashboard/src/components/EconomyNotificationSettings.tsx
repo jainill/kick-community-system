@@ -1,3 +1,4 @@
+import { ThemedSelect, ResponsiveTable } from "./UiControls";
 import MessagePreview from "./MessagePreview";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
@@ -52,11 +53,11 @@ export default function EconomyNotificationSettings() {
     {settings && kinds.map(kind => <section className="nv-notification-group" key={kind}>
       <h4>{kind === "points_rewards" ? "Points rewards" : "Shop purchases"}</h4>
       <label className="nv-notification-toggle"><span>Enabled</span><input type="checkbox" role="switch" checked={settings[kind].enabled} onChange={e=>change(kind,{enabled:e.target.checked})}/></label>
-      <label>Discord channel<select value={settings[kind].channel_id} onChange={e=>change(kind,{channel_id:e.target.value})}>
+      <label>Discord channel<ThemedSelect value={settings[kind].channel_id} onChange={e=>change(kind,{channel_id:e.target.value})}>
         <option value="">Select channel</option>
         {settings[kind].channel_id && !channels.some(c=>c.id===settings[kind].channel_id) && <option value={settings[kind].channel_id}>Saved channel (unavailable)</option>}
         {channels.map(c=><option key={c.id} value={c.id}>#{c.name}</option>)}
-      </select></label>
+      </ThemedSelect></label>
       <p className="nv-info-panel">{kind === "points_rewards" ? `Automatically grouped using the Economy & Rewards interval (${interval} seconds at last refresh). Daily bonuses are listed separately.` : "Queued immediately after a successful Kick chat purchase."}</p>
       <label>Custom message (empty = default)<textarea rows={3} maxLength={500} value={settings[kind].message_template} onChange={e=>change(kind,{message_template:e.target.value})}/>
         <small>{kind === "points_rewards" ? "Required: {rewards}" : "Required: {kick_username}, {item_name}, {points}. Optional: {purchase_id}."}</small></label>
@@ -65,7 +66,7 @@ export default function EconomyNotificationSettings() {
     </section>)}
     <div className="section-heading nv-delivery-header"><h4>Recent deliveries</h4><button type="button" className="nv-neutral-button" onClick={()=>void refreshDeliveries()}>Refresh delivery status</button></div>
     {deliveryError&&<p className="error-message">{deliveryError}</p>}
-    <div className="kcms-bounded-list nv-deliveries"><table className="streamer-table"><thead><tr><th>Type</th><th>Status</th><th>Message</th><th>Time</th></tr></thead><tbody>{deliveries.map(d=><tr key={d.id}><td>{d.event_type.replaceAll("_"," ")}</td><td>{d.status}</td><td>{d.content}</td><td>{new Date(d.created_at).toLocaleString()}</td></tr>)}</tbody></table></div>
+    <div className="kcms-bounded-list nv-deliveries"><ResponsiveTable className="streamer-table"><thead><tr><th>Type</th><th>Status</th><th>Message</th><th>Time</th></tr></thead><tbody>{deliveries.map(d=><tr key={d.id}><td>{d.event_type.replaceAll("_"," ")}</td><td>{d.status}</td><td>{d.content}</td><td>{new Date(d.created_at).toLocaleString()}</td></tr>)}</tbody></ResponsiveTable></div>
     <p>Uncertain sends are not automatically repeated. A failed notification never repeats the purchase or reward.</p>
   </div>;
 }

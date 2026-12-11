@@ -9,9 +9,12 @@ KICK_CHAT_URL = "https://api.kick.com/public/v1/chat"
 
 class KickChatRejected(RuntimeError):
     """Explicit HTTP rejection; preserve existing RuntimeError contract."""
-    def __init__(self, status: int):
+    def __init__(self, status: int, code: str | None = None):
         self.status = status
-        super().__init__(f"KCMSChatBot message rejected by Kick (HTTP {status}).")
+        # Only expose explicitly recognized, non-sensitive provider codes.
+        self.code = "MAX_SPECIAL_CHARS_ERROR" if code == "MAX_SPECIAL_CHARS_ERROR" else None
+        detail = f" [{self.code}]" if self.code else ""
+        super().__init__(f"StreamVoltBot message rejected by Kick (HTTP {status}).{detail}")
 
 
 async def send_kick_chat_message(
@@ -76,7 +79,7 @@ async def send_kick_chat_message(
 
 
 async def send_kcms_chat_reply(db, broadcaster_user_id: int, message: str) -> dict:
-    """Send through the platform-managed KCMSChatBot account, never the streamer."""
+    """Send through the platform-managed StreamVoltBot account, never the streamer."""
     if not broadcaster_user_id:
         raise ValueError("Missing broadcaster user ID.")
     if not isinstance(message, str) or not message.strip():
@@ -109,7 +112,16 @@ async def send_kcms_chat_reply(db, broadcaster_user_id: int, message: str) -> di
                     },
                 ) as response:
                     if response.status not in (200, 201):
-                        raise KickChatRejected(response.status)
+                        # Diagnostics only: never log raw response bodies or tokens,
+                        # and never retry or change message delivery on rejection.
+                        code = None
+                        try:
+                            error_data = await response.json(content_type=None)
+                            if isinstance(error_data, dict) and error_data.get("data") == "MAX_SPECIAL_CHARS_ERROR":
+                                code = "MAX_SPECIAL_CHARS_ERROR"
+                        except (ValueError, UnicodeError, aiohttp.ClientError, TimeoutError):
+                            pass
+                        raise KickChatRejected(response.status, code)
                     return await response.json(content_type=None)
             except aiohttp.ClientError as exc:
-                raise RuntimeError("Unable to reach Kick chat API for KCMSChatBot.") from exc
+                raise RuntimeError("Unable to reach Kick chat API for StreamVoltBot.") from exc

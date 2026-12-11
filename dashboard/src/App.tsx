@@ -1,3 +1,7 @@
+import { useLocation, useNavigate } from "react-router-dom";
+import { canAccessRoute, selectApprovedRoute, firstRoute, isWorkspaceLanding, parseDashboardRoute, routeMode, routePath, type LoginMode, type Page } from "./services/dashboardRoutes";
+import { ApprovedPathContext } from "./services/useDashboardRoute";
+import { ThemedSelect, ResponsiveTable } from "./components/UiControls";
 import { prepareGiveawayReel, startVerifiedReel, REEL_DURATION_MS, REEL_HOLD_MS, type ReelResult } from "./components/giveawayReel";
 import { uiConfirm, uiPrompt, uiAlert } from "./components/UiDialog";
 
@@ -63,6 +67,7 @@ import "./batch7.css";
 import "./index.css";
 import "./components/platform-control.css";
 import "./noir-volt.css";
+import "./ui-consistency.css";
 import AnimatedValue from "./components/AnimatedValue";
 import { isRoutineAudit } from "./components/auditPresentation";
 import MessagePreview from "./components/MessagePreview";
@@ -93,42 +98,28 @@ const ownerNav = [
   {page:"owner-settings",label:"Platform Settings",icon:Settings2},
 ] as const;
 
-type LoginMode = "platform" | "streamer";
 const surfaceValue=import.meta.env.VITE_KCMS_SURFACE;
 const fixedSurface:LoginMode|null=surfaceValue==="platform"||surfaceValue==="streamer"?surfaceValue:null;
-type Page =
-  | "overview"
-  | "streamers"
-  | "owner-control"
-  | "owner-services"
-  | "owner-community"
-  | "owner-staff"
-  | "owner-security"
-  | "owner-network"
-  | "owner-backups"
-  | "owner-settings"
-  | "audit-logs"
-  | "community"
-  | "giveaways"
-  | "points-shop"
-  | "slot-queue"
-  | "settings"
-  | "team"
-  | "commands"
-  | "bonus-hunts"
-  | "predictions"
-  | "tournaments"
-  | "obs-overlays";
-
 type Session = {
   mode: LoginMode;
   data: any;
 };
 
 function App() {
-  if (fixedSurface!=="platform" && new URLSearchParams(window.location.search).has("kcms-overlay")) return <Suspense fallback={null}><ObsOutput /></Suspense>;
-  if (fixedSurface!=="platform" && new URLSearchParams(window.location.search).has("overlay")) return <Suspense fallback={<p role="status">Loading overlay…</p>}><StreamOverlay /></Suspense>;
-  const [mode, setMode] = useState<LoginMode>(fixedSurface||"streamer");
+  const location=useLocation();
+  if (fixedSurface!=="platform" && new URLSearchParams(location.search).has("kcms-overlay")) return <Suspense fallback={null}><ObsOutput /></Suspense>;
+  if (fixedSurface!=="platform" && new URLSearchParams(location.search).has("overlay")) return <Suspense fallback={<p role="status">Loading overlay…</p>}><StreamOverlay /></Suspense>;
+  return <DashboardApp />;
+}
+
+function sessionIdentity(value: Session | null): string {
+  if (!value) return "";
+  return value.mode==="platform"?`platform:${value.data?.id}`:`streamer:${value.data?.streamer?.id}:${value.data?.account?.id}`;
+}
+
+function DashboardApp() {
+  const location=useLocation(), navigate=useNavigate();
+  const [mode, setMode] = useState<LoginMode>(fixedSurface||routeMode(location.pathname)||"streamer");
   const [session, setSession] = useState<Session | null>(null);
   const [restoringSession, setRestoringSession] = useState(true);
   const [username, setUsername] = useState("");
@@ -137,10 +128,34 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const [page, setPage] = useState<Page>("overview");
+  const [verifiedPath,setVerifiedPath]=useState<string | null>(null);
+  const verifiedPathRef=useRef<string | null>(null);
+  const authEpoch=useRef(0);
+  const loggingOut=useRef(false);
+  const lastPaths=useRef<Partial<Record<Page,string>>>({});
+  const route=parseDashboardRoute(location.pathname);
+  const allowed=canAccessRoute(route,session);
+  const displayRoute=selectApprovedRoute(location.pathname,verifiedPath,session);
+  const page: Page | "unavailable"=displayRoute?.definition.page??"unavailable";
+  const checkingRoute=!!session && allowed && !displayRoute;
+  const [routeError,setRouteError]=useState("");
+  const identity=sessionIdentity(session);
+  function approvePath(path:string|null){verifiedPathRef.current=path;setVerifiedPath(path);}
+  function setPage(next:Page){
+    if(!session||(allowed&&route?.definition.mode===session.mode&&route.definition.page===next))return;
+    const remembered=(next==="settings"||next==="giveaways")?lastPaths.current[next]:undefined;
+    const candidate=remembered&&canAccessRoute(parseDashboardRoute(remembered),session)?remembered:routePath(session.mode,next);
+    if(candidate!==location.pathname || location.search || location.hash)void navigate(candidate);
+  }
+  function setRouteDimension(dimension:string,value:string){
+    if(!route||!allowed||!(dimension in route.values))return;
+    const path=routePath(route.definition.mode,route.definition.page,{...route.values,[dimension]:value});
+    if(path!==location.pathname)void navigate({pathname:path,search:location.search,hash:location.hash});
+  }
   const [showRoutineActivity,setShowRoutineActivity]=useState(false);
-  const [settingsSection,setSettingsSection]=useState("profile");
-  useEffect(()=>{if(settingsSection==="backup"&&session?.data?.account?.role!=="owner")setSettingsSection("profile");},[session,settingsSection]);
+  const settingsSection=displayRoute?.values.settings??"profile";
+  const setSettingsSection=(value:string)=>setRouteDimension("settings",value);
+  useEffect(()=>{if(page==="settings"||page==="giveaways")lastPaths.current[page]=verifiedPath!;},[page,verifiedPath]);
   const [streamers, setStreamers] = useState<Streamer[]>([]);
   const [loadingStreamers, setLoadingStreamers] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
@@ -169,7 +184,12 @@ function App() {
   const [prizeHistory,setPrizeHistory]=useState<GiveawayPrize[]>([]);
   const [prizeTotal,setPrizeTotal]=useState(0);
   const [prizeOffset,setPrizeOffset]=useState(0);
-  const [archiveExpanded,setArchiveExpanded]=useState(false);
+  const historyView=displayRoute?.values.history??"live";
+  const archiveExpanded=historyView==="archive"||historyView==="history-and-archive";
+  const historyExpanded=historyView==="history"||historyView==="history-and-archive";
+  function updateHistory(history:boolean,archive:boolean){setRouteDimension("history",history?(archive?"history-and-archive":"history"):(archive?"archive":"live"));}
+  const setArchiveExpanded=(next:(previous:boolean)=>boolean)=>updateHistory(historyExpanded,next(archiveExpanded));
+  const setHistoryExpanded=(next:boolean)=>updateHistory(next,archiveExpanded);
   const keywordDirty=useRef(false);
   const pendingDraw=useRef<{id:number;reroll:boolean;key:string;previous:number}|null>(null);
   const [winnerClaims, setWinnerClaims] = useState<GiveawayClaim[]>([]);
@@ -193,7 +213,6 @@ function App() {
   const [giveawayDiscordChannels, setGiveawayDiscordChannels] = useState<{id:string;name:string}[]>([]);
   const [discordChannelLookupError, setDiscordChannelLookupError] = useState("");
   const [giveawayNotifications, setGiveawayNotifications] = useState<GiveawayNotificationDelivery[]>([]);
-  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [countdownNow, setCountdownNow] = useState(Date.now());
 
   const refreshBusy = useRef(false);
@@ -238,6 +257,7 @@ function App() {
     }
   }
   async function loadMembers() {
+    const epoch=authEpoch.current;
     setLoadingMembers(true);
     setDashboardError("");
 
@@ -246,13 +266,14 @@ function App() {
         search: memberSearch || undefined,
         status: memberStatus || undefined,
       });
-      setMembers(data.members || []);
+      if(epoch===authEpoch.current)setMembers(data.members || []);
     } catch (err: any) {
+      if(epoch!==authEpoch.current)return;
       setDashboardError(
         err.response?.data?.detail || "Could not load community members."
       );
     } finally {
-      setLoadingMembers(false);
+      if(epoch===authEpoch.current)setLoadingMembers(false);
     }
   }
 
@@ -356,7 +377,6 @@ function App() {
     }
   }
 
-  useEffect(()=>{if(session?.mode==="streamer" && page==="giveaways" && historyExpanded)void loadGiveaways();},[prizeOffset,historyExpanded,archiveExpanded]);
 
   async function handleRemoveGiveawayEntry(giveawayId: number, entry: GiveawayEntry) {
     if (!await uiConfirm(`Remove ${entry.kick_username} from this giveaway? They can re-enter while entries remain open.`)) return;
@@ -606,7 +626,7 @@ function App() {
   function resetGiveawayView(){
     sessionEpoch.current++; giveawayLoadId.current++; drawLock.current=false; activeRevealId.current=null;
     setGiveawayActionBusy(false);setDrawSnapshot(null);setWinnerReveal(null);setRevealedWinners("");setRevealedGiveawayId(null);
-    keywordDirty.current=false;pendingDraw.current=null;setGiveawayKeyword("");setPrizeHistory([]);setPrizeTotal(0);setPrizeOffset(0);setArchiveExpanded(false);setHistoryExpanded(false);
+    keywordDirty.current=false;pendingDraw.current=null;setGiveawayKeyword("");setPrizeHistory([]);setPrizeTotal(0);setPrizeOffset(0);
     setGiveaways([]);setActiveGiveaway(null);setGiveawayEntries([]);setWinnerClaims([]);setHistoryEntries([]);setHistoryEntriesId(null);setPayoutAmounts({});setPayoutUnits({});
   }
   function activateSession(selectedMode: LoginMode, data: any) {
@@ -620,21 +640,27 @@ function App() {
     setUsername(data.account?.username || data.username || "");
     setStreamerSlug(data.streamer?.slug || "");
     setSession({ mode: selectedMode, data });
-    const tabs: string[] = selectedMode === "streamer" ? (data.account?.tab_permissions || []) : [];
-    const firstTab = (["overview", "community", "giveaways", "slot-queue", "bonus-hunts", "predictions", "tournaments", "points-shop", "commands", "settings", "audit-logs"] as Page[]).find(t => tabs.includes(t));
-    setPage(selectedMode === "platform" ? "overview" : (firstTab || "overview"));
+    authEpoch.current++;
+    lastPaths.current={};
+    setRouteError("");
+    const authenticated={mode:selectedMode,data};
+    const requested=window.location.pathname;
+    const destination=isWorkspaceLanding(requested,selectedMode)?firstRoute(authenticated):requested;
+    approvePath(canAccessRoute(parseDashboardRoute(destination),authenticated)?destination:null);
+    if(destination!==requested)void navigate({pathname:destination,search:window.location.search},{replace:true});
     rememberMode(selectedMode);
   }
   useEffect(() => {
     let cancelled = false;
+    const controller=new AbortController();
     async function restore() {
       let saved: string | null = null;
       try { saved = localStorage.getItem("kcms.loginMode"); } catch { /* unavailable */ }
       try {
-        if (saved !== "platform" && saved !== "streamer") return;
-        if (fixedSurface && saved!==fixedSurface) return;
-        const response = await api.get(saved === "platform" ? "/platform/auth/me" : "/auth/me");
-        if (!cancelled) activateSession(saved, response.data);
+        const requested=fixedSurface||routeMode(window.location.pathname)||(saved==="platform"||saved==="streamer"?saved:null);
+        if (!requested) return;
+        const response = await api.get(requested === "platform" ? "/platform/auth/me" : "/auth/me",{signal:controller.signal,timeout:15000});
+        if (!cancelled) activateSession(requested, response.data);
       } catch (err: any) {
         if (!cancelled) {
           if ([401, 403].includes(err.response?.status)) rememberMode(null);
@@ -643,8 +669,47 @@ function App() {
       } finally { if (!cancelled) setRestoringSession(false); }
     }
     void restore();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, []);
+
+  useEffect(()=>{if(!session&&!fixedSurface){const requested=routeMode(location.pathname);if(requested)setMode(requested);}},[session,location.pathname]);
+  useEffect(()=>{if(session&&isWorkspaceLanding(location.pathname,session.mode))void navigate(firstRoute(session),{replace:true});},[session,location.pathname]);
+
+  // Validate the selected workspace on navigation and focus. The previous approved
+  // tab remains mounted while checking another tab of the same permitted page.
+  // New pages never render or start their data effects until this check succeeds.
+  useEffect(()=>{
+    if(!session)return;
+    const path=location.pathname;
+    setRouteError("");
+    if(!route || route.definition.mode!==session.mode)return;
+    const epoch=authEpoch.current;
+    let live=true, pending=false;
+    let controller:AbortController|undefined;
+    const refresh=async()=>{
+      if(!live||pending||loggingOut.current||document.hidden)return;
+      pending=true;controller=new AbortController();
+      try{
+        const response=await api.get(session.mode==="platform"?"/platform/auth/me":"/auth/me",{signal:controller.signal,timeout:15000});
+        if(!live||epoch!==authEpoch.current||loggingOut.current)return;
+        const updated:Session={mode:session.mode,data:response.data};
+        if(sessionIdentity(updated)!==identity){clearSession();setError("Your session changed. Please sign in again.");return;}
+        setSession(previous=>previous&&JSON.stringify(previous.data)===JSON.stringify(updated.data)?previous:updated);
+        setRouteError("");
+        approvePath(canAccessRoute(parseDashboardRoute(path),updated)?path:null);
+      }catch(err:any){
+        if(!live||epoch!==authEpoch.current||loggingOut.current)return;
+        approvePath(null);
+        if([401,403].includes(err.response?.status)){clearSession();setError("Your session is no longer available. Please sign in again.");}
+        else setRouteError("Could not verify dashboard access. Refresh or return to this tab to retry.");
+      }finally{pending=false;}
+    };
+    if(verifiedPathRef.current!==path)void refresh();
+    const onVisible=()=>{if(!document.hidden)void refresh();};
+    window.addEventListener("focus",onVisible);document.addEventListener("visibilitychange",onVisible);
+    const timer=window.setInterval(onVisible,60000);
+    return()=>{live=false;controller?.abort();window.clearInterval(timer);window.removeEventListener("focus",onVisible);document.removeEventListener("visibilitychange",onVisible);};
+  },[identity,location.pathname]);
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
@@ -670,6 +735,7 @@ function App() {
   }
 
   async function handleLogout() {
+    loggingOut.current=true;
     try {
       if (session?.mode === "platform") {
         await platformLogout();
@@ -677,39 +743,54 @@ function App() {
         await streamerLogout();
       }
     } catch {
+      loggingOut.current=false;
       setDashboardError("Logout request failed. Please retry.");
       await uiAlert("Logout failed. Please retry before leaving this device.");
       return;
     }
-    {
-      rememberMode(null);
-      resetGiveawayView();
-      overviewTenantRef.current = null;
-      setOverview(null);
-      setLoadingOverview(false);
-      setSession(null);
-      setUsername("");
-      setPassword("");
-      setStreamerSlug("");
-      setStreamers([]);
-      setSelectedStreamer(null);
-    }
+    const loginMode=session?.mode??mode;
+    clearSession();
+    loggingOut.current=false;
+    void navigate(`/${loginMode}/login`,{replace:true});
+  }
+
+  function clearSession(){
+    authEpoch.current++;
+    approvePath(null);
+    lastPaths.current={};
+    rememberMode(null);
+    resetGiveawayView();
+    overviewTenantRef.current = null;
+    setOverview(null);
+    setLoadingOverview(false);
+    setSession(null);
+    setUsername("");
+    setPassword("");
+    setStreamerSlug("");
+    setStreamers([]);
+    setSelectedStreamer(null);
+    setMembers([]);
+    setAuditLogs([]);
+    setEditingMember(null);
+    setDashboardError("");
   }
 
   async function loadStreamers() {
+    const epoch=authEpoch.current;
     setLoadingStreamers(true);
     setDashboardError("");
 
     try {
       const data = await getStreamers();
-      setStreamers(data.streamers || []);
+      if(epoch===authEpoch.current)setStreamers(data.streamers || []);
     } catch (err: any) {
+      if(epoch!==authEpoch.current)return;
       setDashboardError(
         err.response?.data?.detail ||
           "Could not load streamer accounts."
       );
     } finally {
-      setLoadingStreamers(false);
+      if(epoch===authEpoch.current)setLoadingStreamers(false);
     }
   }
 
@@ -735,34 +816,37 @@ function App() {
     if (session?.mode === "streamer" && page === "giveaways") {
       void loadGiveaways();
     }
-  }, [session, page]);
+  }, [session, page, prizeOffset, historyExpanded, archiveExpanded]);
 
   useEffect(() => {
     if (session?.mode !== "streamer" || page !== "settings") return;
+    let live=true;
     setSavedGiveawayTemplate(null);
     void getGiveawayNotificationSettings().then((v) => {
+      if(!live)return;
       setGiveawayDiscordChannel(v.channel_id || "");
       setGiveawayMessageTemplate(v.message_template || "");
       setSavedGiveawayTemplate(v.message_template || "");
       setGiveawayDiscordGuild(v.guild_id || null);
-    }).catch((err:any) => setDashboardError(err.response?.data?.detail || "Could not load Discord notification settings."));
+    }).catch((err:any) => {if(live)setDashboardError(err.response?.data?.detail || "Could not load Discord notification settings.");});
     void getGiveawayDiscordChannels().then((data) => {
+      if(!live)return;
       setGiveawayDiscordChannels(data.channels || []);
       setDiscordChannelLookupError("");
     }).catch((err:any) => {
-      setDiscordChannelLookupError(err.response?.data?.detail || "Could not load channels. Verify the Discord bot belongs to this server.");
+      if(live)setDiscordChannelLookupError(err.response?.data?.detail || "Could not load channels. Verify the Discord bot belongs to this server.");
     });
     let busy = false;
     const refresh = async () => {
-      if (busy || document.hidden) return;
+      if (!live || busy || document.hidden) return;
       busy = true;
-      try { setGiveawayNotifications((await getGiveawayNotificationDeliveries()).deliveries || []); }
-      catch (err:any) { setDashboardError(err.response?.data?.detail || "Could not load Discord delivery status."); }
+      try { const data=await getGiveawayNotificationDeliveries();if(live)setGiveawayNotifications(data.deliveries || []); }
+      catch (err:any) { if(live)setDashboardError(err.response?.data?.detail || "Could not load Discord delivery status."); }
       finally { busy = false; }
     };
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 2000);
-    return () => window.clearInterval(timer);
+    return () => {live=false;window.clearInterval(timer);};
   }, [session, page]);
 
   async function handleClearOverviewActivity() {
@@ -941,6 +1025,7 @@ function App() {
   }
 
   async function openStreamerDetails(id: number) {
+    const epoch=authEpoch.current;
     setDetailLoading(true);
     setDashboardError("");
 
@@ -950,15 +1035,17 @@ function App() {
         getStreamerAuditLogs(id),
       ]);
 
+      if(epoch!==authEpoch.current)return;
       setSelectedStreamer(details);
       setAuditLogs(logs.audit_logs || []);
     } catch (err: any) {
+      if(epoch!==authEpoch.current)return;
       setDashboardError(
         err.response?.data?.detail ||
           "Could not load streamer details."
       );
     } finally {
-      setDetailLoading(false);
+      if(epoch===authEpoch.current)setDetailLoading(false);
     }
   }
 
@@ -982,6 +1069,7 @@ function App() {
     const suspendedCount = streamers.length - activeCount;
 
     return (
+      <ApprovedPathContext.Provider value={verifiedPath}>
       <main className="dashboard">
         <aside className="sidebar kcms-sidebar-v2">
           <div className="brand streamvolt-brand"><img className="streamvolt-wordmark" src="/streamvolt-logo.png" alt="StreamVolt"/><img className="streamvolt-mark" src="/streamvolt-icon.png" alt="" aria-hidden="true"/></div>
@@ -1271,7 +1359,7 @@ function App() {
                   <p>No streamer accounts found.</p>
                 ) : (
                   <div className="table-wrapper">
-                    <table className="streamer-table">
+                    <ResponsiveTable className="streamer-table">
                       <thead>
                         <tr>
                           <th>Streamer</th>
@@ -1314,7 +1402,7 @@ function App() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>
@@ -1399,8 +1487,7 @@ function App() {
             </>
           )}
 
-          {!platform && page !== "team" && !(page === "obs-overlays" && session.data?.account?.role === "owner") && !staffCan(page) &&
-            <div className="content-card" role="alert"><h3>Section unavailable</h3><p>This dashboard section is not enabled for your account. Contact your Streamer Owner.</p></div>}
+          {page==="unavailable" && (routeError?<div className="content-card" role="alert">{routeError}</div>:checkingRoute?<div className="content-card" role="status">Checking your session...</div>:<div className="content-card" role="alert"><h3>Section unavailable</h3><p>{platform?"This dashboard section is not available in your workspace.":"This dashboard section is not enabled for your account. Contact your Streamer Owner."}</p></div>)}
           {!platform && staffCan("overview") && page === "overview" && (
             <>
               <div className="welcome">
@@ -1524,14 +1611,14 @@ function App() {
 
                   <label>
                     Filter by status
-                    <select
+                    <ThemedSelect
                       value={memberStatus}
                       onChange={(e) => setMemberStatus(e.target.value)}
                     >
                       <option value="">All members</option>
                       <option value="approved">Approved</option>
                       <option value="review">Under review</option>
-                    </select>
+                    </ThemedSelect>
                   </label>
                 </div>
 
@@ -1556,7 +1643,7 @@ function App() {
                   <p>No community members found.</p>
                 ) : (
                   <div className="table-wrapper">
-                    <table className="streamer-table">
+                    <ResponsiveTable className="streamer-table">
                       <thead>
                         <tr>
                           <th>Discord ID</th>
@@ -1604,7 +1691,7 @@ function App() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>
@@ -1649,7 +1736,7 @@ function App() {
 
                     <label>
                       Member Status
-                      <select
+                      <ThemedSelect
                         value={editingMember.status}
                         onChange={(e) =>
                           setEditingMember({
@@ -1660,7 +1747,7 @@ function App() {
                       >
                         <option value="approved">Approved</option>
                         <option value="review">Under Review</option>
-                      </select>
+                      </ThemedSelect>
                     </label>
                   </div>
 
@@ -1805,14 +1892,14 @@ function App() {
                         <div className="kcms-gw-spinning-track kcms-gw-verified-track" key={winnerReveal.drawId} ref={reelTrackRef} aria-hidden="true" data-draw-id={winnerReveal.drawId}>
                           {winnerReveal.rows.map((name, i) => (
                             <div className="kcms-gw-spinning-name" key={i} data-reel-landing={i === winnerReveal.landingIndex ? "true" : undefined}>
-                              {name}
+                              <span className="sv-reel-name" title={name}>{name}</span>
                             </div>
                           ))}
                         </div>
                       ) : revealedWinners ? (
                         <>
                           <div className="kcms-gw-reel-line faded">WINNER SELECTED</div>
-                          <div className="kcms-gw-reel-line center result nv-winner-reveal">{revealedWinners}</div>
+                          <div className="kcms-gw-reel-line center result nv-winner-reveal"><span className="sv-reel-result" title={revealedWinners} tabIndex={0}>{revealedWinners}</span></div>
                           <div className="kcms-gw-reel-line faded">CHECK WINNER CLAIMS</div>
                         </>
                       ) : (
@@ -1867,10 +1954,10 @@ function App() {
                       {claim.status === "confirmed" && <div className="nv-claim-payout">
                           <label>Amount <input type="number" min="0.01" step="0.01" placeholder="Amount" value={payoutAmounts[key] || ""}
                             onChange={(e) => setPayoutAmounts((old) => ({...old,[key]:e.target.value}))}/></label>
-                          <label>Unit <select value={payoutUnits[key] || "INR"}
+                          <label>Unit <ThemedSelect value={payoutUnits[key] || "INR"}
                             onChange={(e) => setPayoutUnits((old) => ({...old,[key]:e.target.value}))}>
                             <option value="INR">INR</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="POINTS">POINTS</option>
-                          </select></label>
+                          </ThemedSelect></label>
                           <button className="action-button" disabled={giveawayActionBusy} onClick={() => handleConfirmPayout(claim)}>Confirm Payout & Notify</button>
                         </div>}
                     </div>;
@@ -1883,9 +1970,9 @@ function App() {
               <div className="content-card kcms-gw-history">
                 <div className="nv-gw-history-heading"><h3>Giveaway History ({prizeTotal})</h3><button className="secondary-button" aria-expanded={historyExpanded} onClick={() => setHistoryExpanded(!historyExpanded)}>{historyExpanded ? "Hide History" : "Show History"}</button></div>
                 {historyExpanded && <div>
-                {prizeHistory.length===0?<p>No confirmed prizes recorded.</p>:<div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Kick winner</th><th>Rainbet</th><th>Prize</th><th>Confirmed</th><th>Notification</th><th>Draw / method</th></tr></thead><tbody>
+                {prizeHistory.length===0?<p>No confirmed prizes recorded.</p>:<div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Kick winner</th><th>Rainbet</th><th>Prize</th><th>Confirmed</th><th>Notification</th><th>Draw / method</th></tr></thead><tbody>
                 {prizeHistory.map(r=><tr key={`${r.draw_id}:${r.user_id}`}><td>{r.kick_username}</td><td>{r.rainbet_username||"—"}</td><td>{r.amount} {r.unit}</td><td>{r.confirmed_at?new Date(r.confirmed_at).toLocaleString():"—"}</td><td>{r.notification.replace(/_/g," ")}</td><td>#{r.draw_id} · {r.draw_method||"legacy"}</td></tr>)}
-                </tbody></table></div>}
+                </tbody></ResponsiveTable></div>}
                 <div className="table-actions"><button className="secondary-button" disabled={prizeOffset===0||loadingGiveaways} onClick={()=>setPrizeOffset(n=>Math.max(0,n-50))}>Previous</button><span>{prizeTotal?prizeOffset+1:0}–{Math.min(prizeTotal,prizeOffset+50)} of {prizeTotal}</span><button className="secondary-button" disabled={prizeOffset+50>=prizeTotal||loadingGiveaways} onClick={()=>setPrizeOffset(n=>n+50)}>Next</button></div>
                 <button className="secondary-button" style={{marginTop:16}} onClick={()=>setArchiveExpanded(v=>!v)}>{archiveExpanded?"Hide":"Show"} historical draw archive</button>
                 {archiveExpanded&&<div><p>Read existing draw results, including older multi-winner draws. Prize history above is independent of queue resets.</p>
@@ -1893,7 +1980,7 @@ function App() {
                   <p>No giveaway history yet.</p>
                 ) : (
                   <div className="table-wrapper">
-                    <table className="streamer-table">
+                    <ResponsiveTable className="streamer-table">
                       <thead>
                         <tr>
                           <th>Keyword</th>
@@ -1934,20 +2021,20 @@ function App() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
                 {historyEntriesId !== null && (
                   <div className="content-card" style={{ marginTop: 16 }}>
                     <h3>Giveaway #{historyEntriesId} Participants ({historyEntries.length})</h3>
                     {historyEntries.length === 0 ? <p>No entries recorded.</p> : (
-                      <div className="table-wrapper"><table className="streamer-table">
+                      <div className="table-wrapper"><ResponsiveTable className="streamer-table">
                         <thead><tr><th>Kick Username</th><th>Rainbet Username</th><th>Entry Time</th></tr></thead>
                         <tbody>{historyEntries.map((entry) => <tr key={entry.id}>
                           <td>{entry.kick_username}</td><td>{entry.rainbet_username || "-"}</td>
                           <td>{entry.entered_at ? new Date(entry.entered_at).toLocaleString() : "-"}</td>
                         </tr>)}</tbody>
-                      </table></div>
+                      </ResponsiveTable></div>
                     )}
                   </div>
                 )}
@@ -1976,13 +2063,13 @@ function App() {
                 <p>Discord server: {giveawayDiscordGuild ? "Connected" : "Not configured"}</p>
                 <div className="kcms-notification-form">
                   <label>Discord notification channel
-                  <select aria-label="Discord notification channel" value={giveawayDiscordChannel}
+                  <ThemedSelect aria-label="Discord notification channel" value={giveawayDiscordChannel}
                     onChange={(e) => setGiveawayDiscordChannel(e.target.value)}>
                     <option value="">Select a Discord text channel</option>
                     {giveawayDiscordChannel && !giveawayDiscordChannels.some(c => c.id === giveawayDiscordChannel) &&
                       <option value={giveawayDiscordChannel}>Saved channel (unavailable)</option>}
                     {giveawayDiscordChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
-                  </select></label>
+                  </ThemedSelect></label>
                   <ActiveNotificationMessage saved={savedGiveawayTemplate} fallback={GIVEAWAY_DEFAULT} />
                   <label>Custom payout announcement (empty = original default)<textarea rows={4} maxLength={1200} value={giveawayMessageTemplate} onChange={e=>setGiveawayMessageTemplate(e.target.value)}/><small>Variables: {"{winner}, {kick_username}, {amount}, {unit}, {giveaway_id}"}</small></label><MessagePreview message={giveawayMessageTemplate} fallback={GIVEAWAY_DEFAULT}/>
                   <div className="kcms-notification-actions">
@@ -2000,12 +2087,12 @@ function App() {
                   <button className="danger-button" disabled={giveawayNotifications.length === 0}
                     onClick={() => void handleClearGiveawayDeliveryStatus()}>Clear Status</button></div>
                 {giveawayNotifications.length === 0 ? <p>No payout notifications queued yet. Confirm a winner payout first.</p> :
-                  <div className="table-wrapper nv-deliveries"><table className="streamer-table"><thead><tr><th>Status</th><th>Destination</th><th>Message</th><th>Error / Action</th></tr></thead><tbody>
+                  <div className="table-wrapper nv-deliveries"><ResponsiveTable className="streamer-table"><thead><tr><th>Status</th><th>Destination</th><th>Message</th><th>Error / Action</th></tr></thead><tbody>
                     {giveawayNotifications.map((item) => <tr key={item.id}>
                       <td>{item.status} (attempts: {item.attempts})</td><td>{item.channel_id}</td><td>{item.content}</td>
                       <td>{item.last_error || "—"}{item.status === "failed" && <button className="secondary-button" onClick={() => void handleRetryGiveawayNotification(item.id)}>Retry failed delivery</button>}</td>
                     </tr>)}
-                  </tbody></table></div>}
+                  </tbody></ResponsiveTable></div>}
               </div>
               </div>
             </>
@@ -2023,6 +2110,7 @@ function App() {
         </section>
         </div>
       </main>
+      </ApprovedPathContext.Provider>
     );
   }
 
@@ -2041,6 +2129,7 @@ function App() {
             className={mode === "streamer" ? "selected" : ""}
             onClick={() => {
               setMode("streamer");
+              void navigate("/streamer/login");
               setError("");
             }}
             type="button"
@@ -2052,6 +2141,7 @@ function App() {
             className={mode === "platform" ? "selected" : ""}
             onClick={() => {
               setMode("platform");
+              void navigate("/platform/login");
               setError("");
             }}
             type="button"

@@ -1,6 +1,7 @@
+import { ResponsiveTable } from "./UiControls";
 import { uiConfirm } from "./UiDialog";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import { ShieldCheck, UserPlus, RefreshCw } from "lucide-react";
+import { ShieldCheck, UserPlus, RefreshCw, KeyRound, UserCheck, UserX, LoaderCircle } from "lucide-react";
 import { createTeamAccount, listTeamAccounts, setTeamAccountActive, updateTeamPermissions, resetTeamPassword, type TeamAccount } from "../services/api";
 import "./team-management.css";
 
@@ -147,17 +148,17 @@ export default function TeamManagementPage() {
       <div className="content-card">
         <div className="section-heading"><div><h3><ShieldCheck size={18} aria-hidden="true"/> Team accounts</h3><p>Deactivating an account revokes its active sessions immediately.</p></div><button type="button" className="nv-neutral-button" onClick={() => void reload()} disabled={loading || busy || actionAccount !== null}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
         {loading ? <p>Loading team accounts...</p> : accounts.length === 0 ? <p>No accounts found.</p> : (
-          <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
+          <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
           {accounts.map(account => <Fragment key={account.id}>
             <tr>
               <td><strong>{account.username}</strong></td>
               <td>{account.role.charAt(0).toUpperCase() + account.role.slice(1)}</td>
               <td><span className={`status ${account.is_active ? "active-status" : "suspended-status"}`}>{account.is_active ? "Active" : "Inactive"}</span></td>
               <td>{account.created_at ? new Date(account.created_at).toLocaleString() : "-"}</td>
-              <td>{account.role === "owner" ? "Protected Owner" : <div className="table-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="secondary-button" disabled={busy || actionAccount !== null} aria-expanded={editingPermissions === account.id} onClick={() => { setEditingPermissions(editingPermissions === account.id ? null : account.id); setSelection(account.tab_permissions || []); setResetAccount(null); setNewPassword(""); }}>Permissions</button>
-                <button type="button" className="secondary-button" disabled={busy || actionAccount !== null} aria-expanded={resetAccount === account.id} onClick={() => { setResetAccount(resetAccount === account.id ? null : account.id); setEditingPermissions(null); setNewPassword(""); }}>Reset Password</button>
-                <button type="button" className={`nv-team-status ${account.is_active ? "danger-button" : "secondary-button"}`} disabled={actionAccount !== null || busy} onClick={() => void changeStatus(account)}>{actionAccount === account.id ? "Updating..." : account.is_active ? "Deactivate" : "Activate"}</button>
+              <td>{account.role === "owner" ? "Protected Owner" : <div className="table-actions sv-compact-actions">
+                <button type="button" className="secondary-button" disabled={busy || actionAccount !== null} aria-expanded={editingPermissions === account.id} onClick={() => { setEditingPermissions(editingPermissions === account.id ? null : account.id); setSelection(account.tab_permissions || []); setResetAccount(null); setNewPassword(""); }} title="Permissions" aria-label="Permissions"><ShieldCheck size={17} aria-hidden="true"/></button>
+                <button type="button" className="secondary-button" disabled={busy || actionAccount !== null} aria-expanded={resetAccount === account.id} onClick={() => { setResetAccount(resetAccount === account.id ? null : account.id); setEditingPermissions(null); setNewPassword(""); }} title="Reset Password" aria-label="Reset Password"><KeyRound size={17} aria-hidden="true"/></button>
+                <button type="button" className={`nv-team-status ${account.is_active ? "danger-button" : "secondary-button"}`} disabled={actionAccount !== null || busy} onClick={() => void changeStatus(account)} title={actionAccount === account.id ? "Updating..." : account.is_active ? "Deactivate" : "Activate"} aria-label={actionAccount === account.id ? "Updating account" : account.is_active ? "Deactivate" : "Activate"} aria-busy={actionAccount === account.id}>{actionAccount === account.id ? <LoaderCircle size={17} aria-hidden="true"/> : account.is_active ? <UserX size={17} aria-hidden="true"/> : <UserCheck size={17} aria-hidden="true"/>}</button>
               </div>}</td>
             </tr>
             {account.role !== "owner" && (editingPermissions === account.id || resetAccount === account.id) && <tr className="kcms-team-inline-editor"><td colSpan={5} style={{ padding: "14px 18px", background: "var(--elevated)" }}>
@@ -177,7 +178,7 @@ export default function TeamManagementPage() {
             </form>}
             </td></tr>}
           </Fragment>)}
-          </tbody></table></div>
+          </tbody></ResponsiveTable></div>
         )}
 
       </div>

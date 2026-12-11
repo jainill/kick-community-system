@@ -1,3 +1,5 @@
+import { useDashboardTab } from "../services/useDashboardRoute";
+import { ThemedSelect } from "./UiControls";
 import AnimatedValue from "./AnimatedValue";
 import MessagePreview from "./MessagePreview";
 import { uiConfirm } from "./UiDialog";
@@ -14,10 +16,11 @@ const blank: CustomChatCommandInput = {name:"!hello", aliases:[],response:"Hello
   permission:"viewer",cooldown_seconds:5,enabled:true,timer_minutes:0};
 export default function ChatCommandsPage() {
   const [items,setItems]=useState<CustomChatCommand[]>([]);
-  const [tab,setTab]=useState<"builtins"|"custom"|"timers">("builtins");
+  const [tab,setTab]=useDashboardTab<"builtins"|"custom"|"timers">("commands", "builtins");
   const [builtinRefresh,setBuiltinRefresh]=useState(0);
   const [query,setQuery]=useState("");
   const [status,setStatus]=useState("all");
+  useEffect(()=>{setQuery("");setStatus("all");},[tab]);
   const [form,setForm]=useState<CustomChatCommandInput>({...blank});
   const [editing,setEditing]=useState<number|null>(null);
   const [aliasText,setAliasText]=useState("");
@@ -67,9 +70,9 @@ export default function ChatCommandsPage() {
         <div className="form-grid">
           <label>Command<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="!hello"/></label>
           <label>Aliases (comma-separated)<input value={aliasText} onChange={e=>setAliasText(e.target.value)} placeholder="!hi, !hey"/></label>
-          <label>Who can use it?<select value={form.permission} onChange={e=>setForm({...form,permission:e.target.value as CustomChatCommandInput["permission"]})}><option value="viewer">Everyone</option><option value="moderator">Moderator or streamer</option><option value="broadcaster">Streamer only</option></select></label>
+          <label>Who can use it?<ThemedSelect value={form.permission} onChange={e=>setForm({...form,permission:e.target.value as CustomChatCommandInput["permission"]})}><option value="viewer">Everyone</option><option value="moderator">Moderator or streamer</option><option value="broadcaster">Streamer only</option></ThemedSelect></label>
           <label>Cooldown (seconds)<input type="number" min="0" max="3600" value={form.cooldown_seconds} onChange={e=>setForm({...form,cooldown_seconds:Number(e.target.value)})}/></label>
-          <label>Timer interval (0 = disabled)<input type="number" min="0" step="1" value={timerValue} onChange={e=>setTimerValue(e.target.value)}/></label><label>Interval unit<select value={timerUnit} onChange={e=>setTimerUnit(e.target.value)}><option value="seconds">Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
+          <label>Timer interval (0 = disabled)<input type="number" min="0" step="1" value={timerValue} onChange={e=>setTimerValue(e.target.value)}/></label><label>Interval unit<ThemedSelect value={timerUnit} onChange={e=>setTimerUnit(e.target.value)}><option value="seconds">Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></ThemedSelect></label>
           <label>Description<input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="What does this command do?"/></label>
         </div>
         {savedCommand && <div className="kcms-command-preview" aria-label="Currently active message">
@@ -90,7 +93,7 @@ export default function ChatCommandsPage() {
         <div className="table-actions"><button className="action-button" disabled={busy} onClick={()=>void save()}>{busy?"Saving...":editing?"Save Changes":"Create Command"}</button>{editing&&<button className="nv-neutral-button" onClick={reset}>Cancel edit</button>}</div>
       </section>
       <section className="content-card kcms-command-library"><div className="section-heading"><div><span className="kcms-mini-label">AUTOMATION LIBRARY</span><h3>{tab==="timers"?"Scheduled commands":"Your commands"} (<AnimatedValue value={visible.length}/>)</h3></div></div>
-        <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command, alias or message"/></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label></div>
+        <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command, alias or message"/></label><label>Status<ThemedSelect value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></ThemedSelect></label></div>
         <div className="kcms-command-list">{visible.map(c=><article className="kcms-command-card" key={c.id}>
           <div className="kcms-command-card-head"><strong>{c.name}</strong><span className={c.enabled?"kcms-pill-on":"kcms-pill-off"}>{c.enabled?"Enabled":"Off"}</span></div>
           {c.aliases.length>0&&<small>Aliases: {c.aliases.join(", ")}</small>}

@@ -796,7 +796,6 @@ form input:focus { border-color: var(--volt); }
 /* Batch 32B.1: keep long data lists in their own scrolling regions. */
 .table-wrapper, .kcms-command-list, .b12-history-list, .b12-queue, .b12-pair-grid,
 .b12-switcher, .b12-rounds, .kcms-bounded-list {
-  max-height: min(420px, 65vh);
   overflow: auto;
   min-width: 0;
   overscroll-behavior: contain;

@@ -1,3 +1,6 @@
+import { Pencil, Check, X } from "lucide-react";
+import { useDashboardTab } from "../services/useDashboardRoute";
+import { ThemedSelect, ResponsiveTable } from "./UiControls";
 import AnimatedValue from "./AnimatedValue";
 import MessagePreview from "./MessagePreview";
 import { uiConfirm, uiPrompt, uiSlotChoice } from "./UiDialog";
@@ -42,7 +45,7 @@ export default function SlotQueuePage() {
   const [username, setUsername] = useState("");
   const [slotName, setSlotName] = useState("");
   const [historyStatus, setHistoryStatus] = useState<QueueStatus>("all");
-  const [queueTab, setQueueTab] = useState<"pending" | "history">("pending");
+  const [queueTab, setQueueTab] = useDashboardTab<"pending" | "history">("queue", "pending");
   const [guildEdit, setGuildEdit] = useState(false);
   const [newGuild, setNewGuild] = useState("");
   const [busy, setBusy] = useState(false);
@@ -239,17 +242,17 @@ export default function SlotQueuePage() {
           <div className="table-actions" style={{ marginBottom: 12 }}>
             <button type="button" className="secondary-button" disabled={busy || !requests.length} onClick={() => void changeRequest(null, "advance")}>Complete Oldest</button>
           </div>
-          {requests.length === 0 ? <p>No pending requests.</p> : <div className="table-wrapper"><table className="streamer-table">
+          {requests.length === 0 ? <p>No pending requests.</p> : <div className="table-wrapper"><ResponsiveTable className="streamer-table">
             <thead><tr><th>#</th><th>Viewer</th><th>Slot</th><th>Requested</th><th>Actions</th></tr></thead>
             <tbody>{requests.map((request, index) => <tr key={request.id}>
               <td>#{index + 1}</td><td>{request.kick_username}</td><td>{request.slot_name}</td><td>{formatted(request.created_at)}</td>
-              <td><div className="table-actions">
-                <button type="button" disabled={busy} className="nv-neutral-button" onClick={() => void editPendingRequest(request)}>Edit Slot</button>
-                <button type="button" disabled={busy} className="action-button" onClick={() => void changeRequest(request.id, "complete")}>Complete</button>
-                <button type="button" disabled={busy} className="danger-button" onClick={() => void changeRequest(request.id, "remove")}>Remove</button>
+              <td><div className="table-actions sv-compact-actions">
+                <button type="button" disabled={busy} className="nv-neutral-button" onClick={() => void editPendingRequest(request)} title="Edit Slot" aria-label="Edit Slot"><Pencil size={17} aria-hidden="true"/></button>
+                <button type="button" disabled={busy} className="action-button" onClick={() => void changeRequest(request.id, "complete")} title="Complete" aria-label="Complete"><Check size={17} aria-hidden="true"/></button>
+                <button type="button" disabled={busy} className="danger-button" onClick={() => void changeRequest(request.id, "remove")} title="Remove" aria-label="Remove"><X size={17} aria-hidden="true"/></button>
               </div></td>
             </tr>)}</tbody>
-          </table></div>}
+          </ResponsiveTable></div>}
         </div>
       </details>
     </div>
@@ -261,13 +264,13 @@ export default function SlotQueuePage() {
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Queue History ({history.length} recent)</summary>
         <p>Showing the newest finished requests. You can permanently clear completed or removed requests. Pending requests are never cleared here.</p>
         <div className="table-actions nv-history-filters">
-          <label>Filter <select value={historyStatus} onChange={e => setHistoryStatus(e.target.value as QueueStatus)}><option value="all">All finished</option><option value="completed">Completed</option><option value="removed">Removed</option></select></label>
+          <label>Filter <ThemedSelect value={historyStatus} onChange={e => setHistoryStatus(e.target.value as QueueStatus)}><option value="all">All finished</option><option value="completed">Completed</option><option value="removed">Removed</option></ThemedSelect></label>
           <button type="button" className="danger-button" disabled={busy || !filteredHistory.length} onClick={() => void clearHistory()}>Clear {historyStatus === "all" ? "All History" : historyStatus === "completed" ? "Completed History" : "Removed History"}</button>
         </div>
-        {filteredHistory.length === 0 ? <p>No queue history.</p> : <div className="table-wrapper"><table className="streamer-table">
+        {filteredHistory.length === 0 ? <p>No queue history.</p> : <div className="table-wrapper"><ResponsiveTable className="streamer-table">
           <thead><tr><th>Kick</th><th>Slot</th><th>Status</th><th>Requested</th><th>Finished</th></tr></thead>
           <tbody>{filteredHistory.map(x => <tr key={x.id}><td>{x.kick_username}</td><td>{x.slot_name}</td><td>{x.status}</td><td>{formatted(x.created_at)}</td><td>{formatted(x.completed_at)}</td></tr>)}</tbody>
-        </table></div>}
+        </ResponsiveTable></div>}
       </details>
     </div>}
 
@@ -293,11 +296,10 @@ export default function SlotQueuePage() {
           <form onSubmit={saveSettings} style={{ marginTop: 18 }}>
             <div className="form-grid">
               <label>Slot command<input required maxLength={30} value={settings.slot_command} onChange={e => setSettings({ ...settings, slot_command: e.target.value })} placeholder="!sc" /></label>
-              <label>Kick slot command<select value={settings.slot_command_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, slot_command_enabled: e.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
+              <label>Kick slot command<ThemedSelect value={settings.slot_command_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, slot_command_enabled: e.target.value === "enabled" })}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></ThemedSelect></label>
               <label>Cooldown (minutes, 0 = no wait)<input required type="number" min="0" max="10080" step="1" value={settings.cooldown_minutes} onChange={e => setSettings({ ...settings, cooldown_minutes: Number(e.target.value) })} /></label>
               <div className="nv-switch-field"><span>Same Slot Call Prevention</span> <button type="button" role="switch" aria-label="Same Slot Call Prevention" aria-checked={settings.prevent_duplicate_slots} onClick={() => setSettings({ ...settings, prevent_duplicate_slots: !settings.prevent_duplicate_slots })}>{settings.prevent_duplicate_slots ? "ON" : "OFF"}</button><small>Prevent duplicate pending slot names across viewers.</small></div>
-              <p style={{ fontSize: 13 }}>Select the slot-request announcement channel in Streamer Settings. This page keeps the command and cooldown options.</p>
-              <label>Slot notifications<select value={settings.discord_notification_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, discord_notification_enabled: e.target.value === "enabled" })}><option value="disabled">Disabled</option><option value="enabled">Enabled</option></select></label>
+              <label>Slot notifications<ThemedSelect value={settings.discord_notification_enabled ? "enabled" : "disabled"} onChange={e => setSettings({ ...settings, discord_notification_enabled: e.target.value === "enabled" })}><option value="disabled">Disabled</option><option value="enabled">Enabled</option></ThemedSelect><small className="sv-input-description">Select the slot-request announcement channel in Streamer Settings. This page keeps the command and cooldown options.</small></label>
               <label>Discord message template<input maxLength={2000} required value={settings.discord_message_template} onChange={e => setSettings({ ...settings, discord_message_template: e.target.value })} /></label>
             </div>
             <MessagePreview message={settings.discord_message_template} label="Discord slot notification preview"/>
@@ -318,10 +320,10 @@ export default function SlotQueuePage() {
         </div>}
         {activePanel === "deliveries" && <div>
         <p>Sent by the running Discord bot. These records are separate from slot queue history.</p>
-        {deliveries.length === 0 ? <p>No deliveries recorded.</p> : <div className="table-wrapper"><table className="streamer-table">
+        {deliveries.length === 0 ? <p>No deliveries recorded.</p> : <div className="table-wrapper"><ResponsiveTable className="streamer-table">
           <thead><tr><th>ID</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th></tr></thead>
           <tbody>{deliveries.map(x => <tr key={x.id}><td>#{x.id}</td><td>{x.status}</td><td>{x.attempts}</td><td>{formatted(x.created_at)}</td><td>{x.last_error || "-"}</td></tr>)}</tbody>
-        </table></div>}
+        </ResponsiveTable></div>}
         </div>}
       </section>
     </div>}

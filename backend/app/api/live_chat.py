@@ -9,6 +9,7 @@ from backend.app.api.auth_dependencies import get_current_dashboard_user, requir
 from backend.app.database.dependencies import get_db
 from backend.app.models.dashboard_account import DashboardAccount
 from backend.app.models.streamer import Streamer
+from backend.app.models.platform_kick_bot import PlatformKickBot
 from backend.app.services.live_chat_store import recent_chat_messages
 from backend.app.services.kick_chat_service import send_kcms_chat_reply
 
@@ -23,6 +24,11 @@ class SendChatMessage(BaseModel):
 @router.get("/messages")
 def get_messages(account: DashboardAccount = Depends(get_current_dashboard_user)):
     return {"messages": recent_chat_messages(account.streamer_id), "retention_minutes": 60}
+
+@router.get("/identity")
+def get_chat_identity(account: DashboardAccount = Depends(require_owner_or_admin), db: Session = Depends(get_db)):
+    bot = db.query(PlatformKickBot).filter(PlatformKickBot.id == 1, PlatformKickBot.is_connected.is_(True)).first()
+    return {"kick_username": bot.kick_username if bot else None}
 
 @router.post("/send")
 async def send_message(data: SendChatMessage,
@@ -46,5 +52,5 @@ async def send_message(data: SendChatMessage,
         await send_kcms_chat_reply(db, int(streamer.kick_channel_id), content)
     except (RuntimeError, ValueError) as exc:
         logger.warning("Dashboard chat send failed: %s", type(exc).__name__)
-        raise HTTPException(502, "KCMSChatBot could not send the message. Check the bot connection.") from exc
+        raise HTTPException(502, "StreamVoltBot could not send the message. Check the bot connection.") from exc
     return {"success": True}

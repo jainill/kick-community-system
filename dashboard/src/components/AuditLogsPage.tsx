@@ -1,3 +1,4 @@
+import { ThemedSelect, ResponsiveTable } from "./UiControls";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isRoutineAudit } from "./auditPresentation";
 import { getAuditLogHistory, type KcmsAuditLog, type Streamer } from "../services/api";
@@ -65,17 +66,17 @@ export default function AuditLogsPage({ mode, streamers }: Props) {
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search action, source, target..." />
         </label>
         {mode === "platform" && <label>Streamer
-          <select value={streamerId} onChange={e => setStreamerId(e.target.value)}>
+          <ThemedSelect value={streamerId} onChange={e => setStreamerId(e.target.value)}>
             <option value="">All streamers</option>
             {streamers.map(s => <option key={s.id} value={s.id}>{s.name} (#{s.id})</option>)}
-          </select>
+          </ThemedSelect>
         </label>}
       </div>
       {!loading && !error && <p role="status">Showing {filtered.length} of {matching.length} matching records. {routineCount === 0 ? "No routine events in the current results." : showRoutine ? `${routineCount} routine events included.` : `${routineCount} routine events hidden.`}</p>}
       {error && <p className="error-message" role="alert">{error}</p>}
       {!loading && !error && filtered.length === 0 && <p>No matching audit records found.</p>}
       <div className="table-wrapper">
-        <table className="streamer-table">
+        <ResponsiveTable className="streamer-table">
           <thead><tr><th>Date & time</th><th>Action</th>{mode === "platform" && <th>Streamer</th>}<th>Target</th><th>Actor / Source</th></tr></thead>
           <tbody>{filtered.map(log => <tr key={log.id}>
             <td>{formatDate(log.created_at)}</td>
@@ -84,7 +85,7 @@ export default function AuditLogsPage({ mode, streamers }: Props) {
             <td>{[log.target_type, log.target_id].filter(Boolean).join(" #") || "—"}</td>
             <td>{log.actor_role || "System"}<small>{log.source || "—"}</small></td>
           </tr>)}</tbody>
-        </table>
+        </ResponsiveTable>
       </div>
     </div>
   </div>;

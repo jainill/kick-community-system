@@ -1,0 +1,98 @@
+/* StreamVolt UI consistency. Existing Noir & Volt variables / AB2 colors are authoritative. */
+:root select.sv-select {
+  box-sizing:border-box; min-width:0!important; max-width:100%; padding-right:36px!important;
+  text-overflow:ellipsis; appearance:none; cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23c4c4c4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
+  background-repeat:no-repeat!important; background-position:right 12px center!important; background-size:16px!important;
+}
+:root select.sv-select:hover:not(:disabled) {border-color:var(--text-muted)!important}
+:root select.sv-select:disabled {cursor:not-allowed!important}
+@supports (appearance:base-select) {
+  :root select.sv-select, :root select.sv-select::picker(select) {appearance:base-select}
+  :root select.sv-select {background-image:none!important; padding-right:12px!important; gap:12px; align-items:center}
+  :root select.sv-select::picker-icon {color:var(--text-secondary); margin-inline-start:auto; flex-shrink:0; transition:rotate var(--motion)}
+  :root select.sv-select:open::picker-icon {rotate:180deg}
+  :root select.sv-select::picker(select) {
+    margin-block:5px; padding:5px; max-height:min(320px,50dvh); max-width:min(95vw,600px); min-width:anchor-size(width);
+    overflow:auto; border:1px solid var(--border); border-radius:var(--radius); background:var(--elevated); color:var(--text);
+    box-shadow:0 12px 28px #0006; scrollbar-width:thin; scrollbar-color:var(--scroll-thumb) var(--scroll-track);
+    opacity:0; translate:0 -4px;
+    transition:opacity var(--motion),translate var(--motion),display var(--motion) allow-discrete,overlay var(--motion) allow-discrete;
+  }
+  :root select.sv-select:open::picker(select) {opacity:1;translate:0 0}
+  @starting-style { :root select.sv-select:open::picker(select) {opacity:0;translate:0 -4px} }
+  :root select.sv-select option {display:flex;gap:10px;align-items:center;min-height:36px;padding:8px 10px;border-radius:6px;white-space:normal;overflow-wrap:anywhere;cursor:pointer;background:var(--elevated);color:var(--text)}
+  :root select.sv-select option:checked {background:var(--selected);color:var(--volt)}
+  :root select.sv-select option:hover:not(:disabled), :root select.sv-select option:focus-visible {background:var(--hover);outline:1px solid var(--volt);outline-offset:-1px}
+  :root select.sv-select option:disabled {opacity:.5;cursor:not-allowed}
+  :root select.sv-select option::checkmark {color:var(--volt);flex:none}
+  @media (prefers-reduced-motion:reduce) { :root select.sv-select::picker(select), :root select.sv-select::picker-icon {transition:none} }
+}
+/* Fixed, shrinkable desktop tables; narrower containers use labelled, wrapping rows. */
+:root .sv-table-frame {width:100%;max-width:100%;min-width:0;container-type:inline-size}
+:root .sv-table-frame > table.sv-table {width:100%!important;max-width:100%!important;min-width:0!important;table-layout:fixed!important;box-sizing:border-box}
+:root .sv-table-frame > .sv-table :is(th,td) {min-width:0;white-space:normal;overflow-wrap:anywhere!important;word-break:normal;vertical-align:middle!important;padding:10px 8px}
+:root .sv-table-frame > .sv-table th.sv-action-cell {width:27%}
+:root .sv-table-frame > .sv-table th.sv-numeric-cell {width:10%}
+:root .sv-table-frame > .sv-table .sv-cell-value {min-width:0;max-width:100%;overflow-wrap:anywhere}
+:root .sv-table-frame > .sv-table .sv-cell-value :is(input,select,textarea,button,fieldset) {max-width:100%;min-width:0;box-sizing:border-box}
+:root .sv-table-frame > .sv-table .sv-cell-value :is(.owner-identifier,small,strong,code) {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.sv-cell-label {display:none}
+.sv-cell-text {display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
+.sv-cell-text:focus {white-space:normal;overflow-wrap:anywhere;outline:1px solid var(--volt);outline-offset:2px}
+:root .sv-table .sv-action-cell :is(.table-actions,.nv-guess-editor) {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0!important;min-width:0}
+:root .sv-table .sv-action-cell button:not([role=switch]) {box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;min-height:36px!important;height:auto;min-width:0!important;max-width:100%;padding:6px 8px!important;font-size:12px!important;line-height:1.2;border-radius:8px;white-space:normal;overflow-wrap:anywhere;text-align:center;margin:0!important}
+:root .sv-table .sv-action-cell .table-actions > button:not([role=switch]) {flex:0 1 104px;width:104px}
+:root .sv-table .sv-action-cell .sv-cell-value > button:not([role=switch]) {width:min(104px,100%);margin:2px 3px 2px 0!important}
+:root .sv-table .sv-action-cell .table-actions.sv-purchase-actions > button:not([role=switch]) {width:82px;flex:0 1 82px;min-height:36px!important;height:36px}
+:root .sv-table .sv-action-cell button[aria-label]:has(>svg:only-child) {width:36px;flex:0 0 36px;padding:6px!important}
+:root .sv-table .sv-action-cell button svg {flex-shrink:0}
+@container (max-width:700px) {
+  :root .sv-table-frame > table.sv-table {display:block}
+  :root .sv-table-frame > .sv-table > colgroup {display:none}
+  :root .sv-table-frame > .sv-table > thead {position:absolute!important;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+  :root .sv-table-frame > .sv-table > :is(tbody,tfoot) {display:block;width:100%}
+  :root .sv-table-frame > .sv-table > :is(tbody,tfoot) > tr {display:block;padding:8px 10px;border-bottom:1px solid var(--border)}
+  :root .sv-table-frame > .sv-table > :is(tbody,tfoot) > tr > td {display:grid;grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr);gap:10px;align-items:center;width:auto!important;height:auto!important;min-height:0!important;max-width:100%;padding:7px 0!important;border:0!important;text-align:left!important}
+  :root .sv-table-frame > .sv-table > :is(tbody,tfoot) > tr > td.sv-span-cell {display:block}
+  .sv-cell-label {display:block;color:var(--text-muted);font-size:12px;font-weight:600;overflow-wrap:anywhere}
+  .sv-cell-text {white-space:normal;overflow:visible;cursor:auto}
+}
+@container (max-width:820px) {
+  :root .sv-table-dense > table.sv-table {display:block}
+  :root .sv-table-dense > .sv-table > colgroup {display:none}
+  :root .sv-table-dense > .sv-table > thead {position:absolute!important;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+  :root .sv-table-dense > .sv-table > :is(tbody,tfoot) {display:block;width:100%}
+  :root .sv-table-dense > .sv-table > :is(tbody,tfoot) > tr {display:block;padding:8px 10px;border-bottom:1px solid var(--border)}
+  :root .sv-table-dense > .sv-table > :is(tbody,tfoot) > tr > td {display:grid;grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr);gap:10px;align-items:center;width:auto!important;height:auto!important;min-height:0!important;max-width:100%;padding:7px 0!important;border:0!important;text-align:left!important}
+  :root .sv-table-dense > .sv-table > :is(tbody,tfoot) > tr > td.sv-span-cell {display:block}
+  .sv-table-dense .sv-cell-label {display:block;color:var(--text-muted);font-size:12px;font-weight:600;overflow-wrap:anywhere}
+  .sv-table-dense .sv-cell-text {white-space:normal;overflow:visible;cursor:auto}
+}
+@container (max-width:300px) {
+  :root .sv-table-frame > .sv-table > :is(tbody,tfoot) > tr > td {grid-template-columns:minmax(0,1fr);gap:3px}
+}
+/* No change to reel movement, measured 63px row geometry, landing or animation duration. */
+:root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-track {min-width:0;max-height:100%;justify-content:center}
+:root .kcms-gw-reel-line {box-sizing:border-box;min-width:0;flex-shrink:0}
+:root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-track:has(.result) {display:grid;height:100%;grid-template-rows:63px minmax(63px,1fr) 63px;align-items:stretch}
+:root .kcms-gw-reel-line.result {display:flex;align-items:center;justify-content:center;min-height:63px;max-height:none;height:auto;overflow:auto;padding:6px 12px;scrollbar-gutter:auto}
+:root .sv-reel-result {display:block;max-width:100%;min-width:0;max-height:100%;overflow:auto;text-align:center;white-space:pre-line;overflow-wrap:anywhere}
+:root .sv-reel-name {display:block;width:100%;min-width:0;max-height:100%;overflow:hidden;text-align:center;overflow-wrap:anywhere;line-height:1.2}
+:root .sv-input-description {font-size:11px;font-weight:400;line-height:1.5;color:var(--text-muted);margin-top:2px;display:block}
+:root .kcms-command-workspace {align-items:stretch}
+:root .kcms-command-workspace > .content-card {align-self:stretch;height:auto;min-height:0;box-sizing:border-box}
+
+/* R3: result-only layout; the rolling track and measured row geometry are unchanged. */
+:root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-track:has(.result) {width:100%;min-width:0;padding:8px 12px;box-sizing:border-box;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(63px,1.45fr) minmax(0,1fr)}
+:root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-line.result {width:100%;min-width:0;min-height:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px;align-items:center;justify-content:center;overflow:hidden}
+:root .kcms-gw-reel-window:not(.is-rolling) .sv-reel-result {width:100%;max-height:100%;overflow:auto;scrollbar-gutter:auto}
+:root .sv-table .sv-action-cell .sv-compact-actions {flex-wrap:nowrap;gap:6px;align-items:center;justify-content:flex-start}
+:root .sv-table .sv-action-cell .sv-compact-actions > button:not([role=switch]) {width:36px;min-width:36px!important;max-width:36px;flex:0 0 36px;height:36px;min-height:36px!important;padding:0!important}
+@container (max-width:420px) { :root .sv-table .sv-action-cell .sv-compact-actions {flex-wrap:wrap} }
+:root .ob-saved-preset-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-width:0}
+:root .ob-saved-preset-row > select {width:100%;min-width:0}
+:root .ob-saved-preset-action {display:flex;align-items:center;justify-content:center;min-width:32px}
+:root .ob-saved-preset-action > button {display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;padding:0!important}
+:root .sv-streamer-pagination {align-self:flex-end;flex-wrap:nowrap}
+:root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-track:has(.result) > .faded {height:auto;min-height:0}

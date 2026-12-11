@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { getLiveChatMessages, sendLiveChatMessage, type LiveChatMessage } from "../services/api";
+import { getLiveChatIdentity, getLiveChatMessages, sendLiveChatMessage, type LiveChatMessage } from "../services/api";
 
 export default function LiveKickChat({ canSend }: { canSend: boolean }) {
   const open = true;
+  const [botName, setBotName] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setBotName(null);
+    if (canSend) void getLiveChatIdentity().then(result => { if (active) setBotName(result.kick_username); }).catch(() => {});
+    return () => { active = false; };
+  }, [canSend]);
   const [messages, setMessages] = useState<LiveChatMessage[]>([]);
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
@@ -73,7 +80,7 @@ export default function LiveKickChat({ canSend }: { canSend: boolean }) {
           {error && <p className="kcms-chat-error">{error}</p>}
           {canSend ? (
             <form className="kcms-chat-send" onSubmit={submit}>
-              <input aria-label="Send chat message" style={{marginTop: 0}} maxLength={500} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Send as KCMSChatBot" />
+              <input aria-label="Send chat message" style={{marginTop: 0}} maxLength={500} value={draft} onChange={e => setDraft(e.target.value)} placeholder={botName ? `Send as ${botName}` : "Send as StreamVoltBot"} />
               <button type="submit" disabled={sending || !draft.trim()}>{sending ? "..." : "Send"}</button>
             </form>
           ) : <p className="kcms-chat-muted kcms-chat-footer">Read-only for moderators</p>}

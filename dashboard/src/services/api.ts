@@ -459,6 +459,11 @@ export async function getLiveChatMessages(): Promise<{ messages: LiveChatMessage
   return response.data;
 }
 
+export async function getLiveChatIdentity(): Promise<{ kick_username: string | null }> {
+  const response = await api.get("/dashboard/live-chat/identity");
+  return response.data;
+}
+
 export async function sendLiveChatMessage(content: string): Promise<void> {
   await api.post("/dashboard/live-chat/send", { content });
 }

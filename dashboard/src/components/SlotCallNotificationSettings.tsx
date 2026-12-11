@@ -1,3 +1,4 @@
+import { ThemedSelect } from "./UiControls";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import ActiveNotificationMessage from "./ActiveNotificationMessage";
@@ -70,19 +71,19 @@ export default function SlotCallNotificationSettings() {
     {notice && <p role="status">{notice}</p>}
     {settings && <div className="nv-slot-notifications nv-form-stack"><div className="nv-notify-fields">
       <label>Notification channel
-        <select value={settings.discord_channel_id || ""}
+        <ThemedSelect value={settings.discord_channel_id || ""}
           onChange={e => setSettings({ ...settings, discord_channel_id: e.target.value })}>
           <option value="">No channel selected</option>
           {settings.discord_channel_id && !channels.some(c => c.id === settings.discord_channel_id) &&
             <option value={settings.discord_channel_id}>Previously saved channel ({settings.discord_channel_id})</option>}
           {channels.map(channel => <option key={channel.id} value={channel.id}>#{channel.name}</option>)}
-        </select>
+        </ThemedSelect>
       </label>
       <label>Announcements
-        <select value={settings.discord_notification_enabled ? "enabled" : "disabled"}
+        <ThemedSelect value={settings.discord_notification_enabled ? "enabled" : "disabled"}
           onChange={e => setSettings({ ...settings, discord_notification_enabled: e.target.value === "enabled" })}>
           <option value="disabled">Disabled</option><option value="enabled">Enabled</option>
-        </select>
+        </ThemedSelect>
       </label>
       </div><ActiveNotificationMessage saved={settings.discord_message_template} note="Edit this template in Slot Queue settings. Existing slot-call message rules are unchanged." />
       {channelError && <p className="error-message">{channelError}</p>}

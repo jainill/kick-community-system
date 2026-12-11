@@ -317,11 +317,11 @@ async def process_chat_message(db, streamer, payload, message_id):
             response = "The leaderboard is currently empty."
         else:
             entries = [
-                f"{index}. {user.kick_username}: {points}"
+                f"{index} {user.kick_username} {points}"
                 for index, (user, points) in enumerate(leaderboard, start=1)
             ]
-            fields['leaderboard'] = " | ".join(entries)
-            response = "Top members: " + fields['leaderboard']
+            fields['leaderboard'] = "  ".join(entries)
+            response = "Top members  " + fields['leaderboard']
 
     elif command == "!shop":
         response, shop_link = compose_shop_reply(db, streamer, get_settings(), builtin, username, argument)

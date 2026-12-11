@@ -1,3 +1,4 @@
+import { ThemedSelect, ResponsiveTable } from "./UiControls";
 import AnimatedValue from "./AnimatedValue";
 import { uiConfirm } from "./UiDialog";
 import EconomyRewardsPanel from "./EconomyRewardsPanel";
@@ -248,12 +249,12 @@ export default function PointsShopPage() {
         <div className="section-heading"><div><h3>Member Points ({filteredMembers.length})</h3><p>Search balances and adjust points for approved members.</p></div></div>
         <div className="form-grid" style={{marginBottom:16}}><label>Search members<input value={memberSearch} onChange={e => setMemberSearch(e.target.value)} placeholder="Kick or Rainbet username" /></label></div>
         {loading ? <p>Loading members...</p> : filteredMembers.length === 0 ? <p>No approved members found.</p> : (
-          <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Kick</th><th>Rainbet</th><th>Balance</th><th>Earned</th><th>Spent</th><th>Actions</th></tr></thead>
+          <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Kick</th><th>Rainbet</th><th>Balance</th><th>Earned</th><th>Spent</th><th>Actions</th></tr></thead>
           <tbody>{filteredMembers.map(member => <tr key={member.user_id}>
             <td>{member.kick_username}</td><td>{member.rainbet_username || "-"}</td><td>{member.balance.toLocaleString()}</td><td>{member.lifetime_earned.toLocaleString()}</td><td>{member.lifetime_spent.toLocaleString()}</td>
             <td><div className="table-actions"><button type="button" className="secondary-button" onClick={() => { setSelectedMember(member); setAdjustAmount(""); setAdjustDescription(""); }}>Adjust</button>
             <button type="button" className="nv-neutral-button" onClick={() => void showTransactions(member)}>History</button></div></td>
-          </tr>)}</tbody></table></div>
+          </tr>)}</tbody></ResponsiveTable></div>
         )}
         {selectedMember && <form className="create-form-card nv-points-editor" onSubmit={submitAdjustment}>
           <h3>Adjust Points: {selectedMember.kick_username}</h3>
@@ -266,28 +267,28 @@ export default function PointsShopPage() {
         {transactionMember && <div className="content-card nv-points-editor">
           <div className="section-heading"><h3>Transactions: {transactionMember.kick_username}</h3><button type="button" className="nv-neutral-button" onClick={() => setTransactionMember(null)}>Close</button></div>
           {loadingTransactions ? <p>Loading transactions...</p> : transactions.length === 0 ? <p>No transactions recorded.</p> :
-            <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Date</th><th>Amount</th><th>Type</th><th>Description</th></tr></thead>
-            <tbody>{transactions.map(t => <tr key={t.id}><td>{formatDate(t.created_at)}</td><td>{t.amount > 0 ? "+" : ""}{t.amount}</td><td>{t.transaction_type}</td><td>{t.description || "-"}</td></tr>)}</tbody></table></div>}
+            <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Date</th><th>Amount</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>{transactions.map(t => <tr key={t.id}><td>{formatDate(t.created_at)}</td><td>{t.amount > 0 ? "+" : ""}{t.amount}</td><td>{t.transaction_type}</td><td>{t.description || "-"}</td></tr>)}</tbody></ResponsiveTable></div>}
         </div>}
       </div>
 
       <div className="content-card"><div className="section-heading"><div><h3>Top 10 Leaderboard</h3><p>Approved members ranked by points balance.</p></div></div>
         {loading ? <p>Loading leaderboard...</p> : leaderboard.length === 0 ? <p>No leaderboard entries yet.</p> :
-          <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Rank</th><th>Kick</th><th>Rainbet</th><th>Balance</th></tr></thead>
-          <tbody>{leaderboard.map(member => <tr key={member.user_id}><td>#{member.rank}</td><td>{member.kick_username}</td><td>{member.rainbet_username || "-"}</td><td>{member.balance.toLocaleString()}</td></tr>)}</tbody></table></div>}
+          <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Rank</th><th>Kick</th><th>Rainbet</th><th>Balance</th></tr></thead>
+          <tbody>{leaderboard.map(member => <tr key={member.user_id}><td>#{member.rank}</td><td>{member.kick_username}</td><td>{member.rainbet_username || "-"}</td><td>{member.balance.toLocaleString()}</td></tr>)}</tbody></ResponsiveTable></div>}
       </div>
 
       <div className="content-card">
         <div className="section-heading"><div><h3>Shop Items ({shopItems.length})</h3><p>Create, edit, enable or disable rewards.</p></div>
           <button className="action-button" type="button" onClick={openCreateShopForm}>+ Add Reward</button></div>
         {loading ? <p>Loading shop...</p> : shopItems.length === 0 ? <p>No shop items yet.</p> :
-          <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>Reward</th><th>Price</th><th>Inventory</th><th>Command</th><th>Status</th><th>Actions</th></tr></thead>
+          <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>Reward</th><th>Price</th><th>Inventory</th><th>Command</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{shopItems.map(item => <tr key={item.id}>
             <td><strong>{item.name}</strong><small>{item.description || ""}</small></td><td>{item.price.toLocaleString()}</td><td>{item.inventory === null ? "Unlimited" : item.inventory}</td>
             <td>{item.purchase_command || "-"}</td><td><span className={`status ${item.enabled ? "active-status" : "suspended-status"}`}>{item.enabled ? "Enabled" : "Disabled"}</span></td>
             <td><div className="table-actions"><button type="button" className="nv-neutral-button" onClick={() => openEditShopForm(item)}>Edit</button>
               <button type="button" role="switch" aria-label={`Enable ${item.name}`} aria-checked={item.enabled} disabled={busy} onClick={() => void toggleShopItem(item)}>{item.enabled ? "Enabled" : "Disabled"}</button></div></td>
-          </tr>)}</tbody></table></div>}
+          </tr>)}</tbody></ResponsiveTable></div>}
         {showShopForm && <form className="create-form-card nv-points-editor" onSubmit={saveShopItem}>
           <h3>{editingShopItem === null ? "Create Shop Reward" : `Edit Shop Reward #${editingShopItem}`}</h3>
           <div className="form-grid">
@@ -297,7 +298,7 @@ export default function PointsShopPage() {
             <label>Inventory (empty = unlimited)<input type="number" min="0" step="1" value={shopForm.inventory} onChange={e => setShopForm({ ...shopForm, inventory: e.target.value })} /></label>
             <label>Purchase command<input maxLength={50} value={shopForm.purchase_command} onChange={e => setShopForm({ ...shopForm, purchase_command: e.target.value })} placeholder="!buyreward" /></label>
             <label>Per-user limit (empty = none)<input type="number" min="1" step="1" value={shopForm.per_user_limit} onChange={e => setShopForm({ ...shopForm, per_user_limit: e.target.value })} /></label>
-            <label>Per-user limit period<select disabled={!shopForm.per_user_limit.trim()} value={shopForm.per_user_limit_period} onChange={e => setShopForm({ ...shopForm, per_user_limit_period: e.target.value as ShopLimitPeriod })}><option value="lifetime">Lifetime</option><option value="daily">Daily (UTC)</option><option value="weekly">Weekly (Monday UTC)</option><option value="monthly">Monthly (UTC)</option></select></label>
+            <label>Per-user limit period<ThemedSelect disabled={!shopForm.per_user_limit.trim()} value={shopForm.per_user_limit_period} onChange={e => setShopForm({ ...shopForm, per_user_limit_period: e.target.value as ShopLimitPeriod })}><option value="lifetime">Lifetime</option><option value="daily">Daily (UTC)</option><option value="weekly">Weekly (Monday UTC)</option><option value="monthly">Monthly (UTC)</option></ThemedSelect></label>
             <label>Global purchase limit (empty = none)<input type="number" min="1" step="1" value={shopForm.global_purchase_limit} onChange={e => setShopForm({ ...shopForm, global_purchase_limit: e.target.value })} /></label>
             </div>
           <label className="nv-reward-switch"><span>Reward enabled</span><input type="checkbox" role="switch" checked={shopForm.enabled} onChange={e=>setShopForm({...shopForm,enabled:e.target.checked})}/></label>
@@ -307,14 +308,14 @@ export default function PointsShopPage() {
       </div>
 
       <div className="content-card"><div className="section-heading"><div><h3>Shop Purchases ({filteredPurchases.length})</h3><p>Review reward orders, fulfill them, or refund points.</p></div></div>
-        <div className="form-grid nv-purchase-filters"><label>Filter purchases<select value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></select></label><label>Search purchase<input value={purchaseSearch} onChange={e => setPurchaseSearch(e.target.value)} placeholder="Kick name, reward, or ID" /></label></div>
+        <div className="form-grid nv-purchase-filters"><label>Filter purchases<ThemedSelect value={purchaseStatus} onChange={e => setPurchaseStatus(e.target.value as PurchaseStatus)}><option value="all">All purchases</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="refunded">Refunded</option></ThemedSelect></label><label>Search purchase<input value={purchaseSearch} onChange={e => setPurchaseSearch(e.target.value)} placeholder="Kick name, reward, or ID" /></label></div>
         {loading ? <p>Loading purchases...</p> : filteredPurchases.length === 0 ? <p>No purchases found.</p> :
-          <div className="table-wrapper"><table className="streamer-table"><thead><tr><th>ID</th><th>Kick</th><th>Reward</th><th>Points</th><th>Purchased</th><th>Status</th><th>Actions</th></tr></thead>
+          <div className="table-wrapper"><ResponsiveTable className="streamer-table"><thead><tr><th>ID</th><th>Kick</th><th>Reward</th><th>Points</th><th>Purchased</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{filteredPurchases.map(p => <tr key={p.id}><td>#{p.id}</td><td>{p.kick_username}</td><td>{p.item_name}</td><td>{p.total_price.toLocaleString()}</td><td>{formatDate(p.purchased_at)}</td>
             <td><span className={`status ${p.status === "fulfilled" ? "active-status" : "suspended-status"}`}>{p.status}</span></td>
-            <td><div className="table-actions">{p.status === "pending" && <button type="button" className="action-button" disabled={busy} onClick={() => void changePurchase(p, "fulfill")}>Fulfill</button>}
+            <td><div className="table-actions sv-purchase-actions">{p.status === "pending" && <button type="button" className="action-button" disabled={busy} onClick={() => void changePurchase(p, "fulfill")}>Fulfill</button>}
             {p.status !== "refunded" && <button type="button" className="danger-button" disabled={busy} onClick={() => void changePurchase(p, "refund")}>Refund</button>}</div></td>
-          </tr>)}</tbody></table></div>}
+          </tr>)}</tbody></ResponsiveTable></div>}
       </div>
     </div>
   );

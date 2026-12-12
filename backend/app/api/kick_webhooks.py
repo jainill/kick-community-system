@@ -249,6 +249,8 @@ async def process_chat_message(db, streamer, payload, message_id):
             kick_message_id=message_id,
         )
     if giveaway_response:
+        if giveaway_response in {"Your giveaway entry has been accepted!", "You are already entered in this giveaway."}:
+            return
         broadcaster = payload.get("broadcaster") or {}
         broadcaster_id = broadcaster.get("user_id")
 

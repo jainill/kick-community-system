@@ -7,8 +7,8 @@ class UiScope(unittest.TestCase):
     def test_all_dropdowns_and_tables_use_shared_controls(self):
         files=[p for p in ROOT.rglob('*.tsx') if p.name!='UiControls.tsx']
         sources='\n'.join(p.read_text(encoding='utf-8') for p in files)
-        self.assertEqual(len(re.findall(r'<ThemedSelect\b',sources)),35)
-        self.assertEqual(len(re.findall(r'<ResponsiveTable\b',sources)),24)
+        self.assertEqual(len(re.findall(r'<ThemedSelect\b',sources)),39)
+        self.assertEqual(len(re.findall(r'<ResponsiveTable\b',sources)),25)
         self.assertNotRegex(sources,r'<(?:select|table)\b')
     def test_slot_helper_and_reel_markup(self):
         src=(ROOT/'components'/'SlotQueuePage.tsx').read_text(encoding='utf-8')

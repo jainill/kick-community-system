@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from backend.app.models.user import User
+from backend.app.models.community_registration import CommunityRegistrationEvent
 from backend.app.models.streamer import Streamer
 from backend.app.models.points_account import PointsAccount
 from backend.app.models.points_transaction import PointsTransaction
@@ -65,6 +66,8 @@ def remove_member(db, streamer_id, member_id, actor_role):
     member.discord_id = f"deleted:{member.id}"
     member.kick_user_id = None
     member.status = "deleted"
+    # Remove private intelligence atomically; the existing removal audit and historical business FK row survive.
+    db.query(CommunityRegistrationEvent).filter_by(streamer_id=streamer_id,user_id=member_id).delete(synchronize_session=False)
     record_audit_log(db, streamer_id=streamer_id, actor_role=actor_role,
         action="member_deleted", target_type="member", target_id=member_id,
         before_data=before, after_data={"status": "deleted", "balance": 0,

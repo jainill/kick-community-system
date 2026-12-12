@@ -1,10 +1,10 @@
-"""Identity-bound short-lived sessions. No browser fingerprint or cross-account profiling."""
+"""Identity-bound short-lived sessions, with optional disclosed first-party fraud indicators."""
 import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
-from sqlalchemy import func
+from sqlalchemy import func, and_, or_, exists
 from backend.app.models.community_registration import CommunityRegistrationSession, CommunityRegistrationEvent
 from backend.app.models.streamer import Streamer
 from backend.app.models.user import User
@@ -15,7 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 PREFIX = '/community-registration'
 COOKIE = 'kcms_registration'
-TTL = timedelta(minutes=15)
+TTL = timedelta(minutes=30)
 
 class RegistrationError(Exception):
     pass
@@ -73,9 +73,17 @@ def reveal_registration_ip(value,settings):
         return cipher.decrypt(value.encode()).decode() if value and cipher else None
     except (ValueError,TypeError,InvalidToken): return None
 
+def purge_registration_records(db):
+    E = CommunityRegistrationEvent
+    removed = exists().where(and_(User.id == E.user_id, User.streamer_id == E.streamer_id, User.status == 'deleted'))
+    # No age cutoff for active member-linked evidence. Keep anonymous recent security events only.
+    sessions = db.query(CommunityRegistrationSession).filter(CommunityRegistrationSession.expires_at < now()).delete(synchronize_session=False)
+    events = db.query(E).filter(or_(removed, and_(E.user_id.is_(None), E.created_at < cutoff()))).delete(synchronize_session=False)
+    return {'sessions_removed': sessions, 'events_removed': events}
+
+
 def cleanup(db):
-    db.query(CommunityRegistrationSession).filter(CommunityRegistrationSession.expires_at<now()-timedelta(hours=1)).delete(synchronize_session=False)
-    db.query(CommunityRegistrationEvent).filter(CommunityRegistrationEvent.created_at<cutoff()).delete(synchronize_session=False)
+    purge_registration_records(db)
     db.commit()
 
 def public_origin(settings):
@@ -83,7 +91,7 @@ def public_origin(settings):
     p = urlsplit(raw)
     if p.scheme != 'https' or not p.hostname or p.username or p.password or p.path or p.query or p.fragment or any(c.isspace() for c in raw):
         raise RegistrationError('Registration requires a configured HTTPS origin.')
-    if not settings.DISCORD_CLIENT_ID or not settings.DISCORD_CLIENT_SECRET or not settings.get_discord_bot_token():
+    if not settings.get_discord_bot_token() or (not getattr(settings, "COMMUNITY_REGISTRATION_BOT_CONFIRMATION", False) and (not settings.DISCORD_CLIENT_ID or not settings.DISCORD_CLIENT_SECRET)):
         raise RegistrationError('Discord registration authorization is not configured.')
     if settings.COMMUNITY_REGISTRATION_IP_ENABLED:
         try:
@@ -104,7 +112,7 @@ def issue(db, guild_id, discord_id, settings):
     count = db.query(CommunityRegistrationSession).filter_by(streamer_id=row.id,discord_id=str(discord_id)).filter(CommunityRegistrationSession.created_at >= t-timedelta(minutes=15)).count()
     if count >= 5: raise RegistrationError('Too many registration attempts. Please try again in 15 minutes.')
     token = secrets.token_urlsafe(32)
-    db.add(CommunityRegistrationSession(streamer_id=row.id,guild_id=str(guild_id),discord_id=str(discord_id),token_hash=digest(token),stage='issued',created_at=t,expires_at=t+TTL))
+    db.add(CommunityRegistrationSession(streamer_id=row.id,guild_id=str(guild_id),discord_id=str(discord_id),token_hash=digest(token),confirmation_hash=digest('confirm:'+token) if getattr(settings, 'COMMUNITY_REGISTRATION_BOT_CONFIRMATION', False) else None,stage='issued',created_at=t,expires_at=t+TTL))
     db.commit()
     return origin+PREFIX+'/start?ticket='+token
 
@@ -135,24 +143,50 @@ def record_identity_mismatch(db,token):
     db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,event_type='identity_mismatch',created_at=now()))
     db.commit()
 
-def finish(db,row,kick,rainbet,request,settings,network_result="disabled"):
+def finish(db,row,kick,rainbet,request,settings,network_result="disabled", *, browser_match=None, device_category=None, network_match=None, captured_ip=None, metadata=None):
     # Lock tenant to serialize duplicate username review across concurrent web registrations.
     streamer=db.query(Streamer).filter_by(id=row.streamer_id,discord_guild_id=row.guild_id,is_active=True).with_for_update().first()
     if streamer is None: raise RegistrationError('This community is not available.')
     reject_archived_ticket(db, row)
     if existing(db,row.streamer_id,row.discord_id):
-        row.stage='consumed';db.commit();return 'already'
+        row.stage='consumed';clear_pending(row);db.commit();return 'already'
     data=UserRegistration(discord_id=row.discord_id,kick_username=kick,rainbet_username=rainbet)
     duplicate= db.query(User).filter(User.streamer_id==row.streamer_id, User.status != "deleted", (func.lower(User.kick_username)==data.kick_username.lower()) | (func.lower(User.rainbet_username)==data.rainbet_username.lower())).first()
     member=User(streamer_id=row.streamer_id,discord_id=row.discord_id,kick_username=data.kick_username,rainbet_username=data.rainbet_username,status='review' if duplicate else 'approved',role='viewer')
     db.add(member); db.flush()
     row.stage='consumed'
-    db.query(CommunityRegistrationEvent).filter(CommunityRegistrationEvent.created_at<cutoff()).delete(synchronize_session=False)
     # Security logging is explicit, independently enabled and not used for approval.
-    ip=encrypt_ip(request,settings)
+    ip=encrypt_ip(request,settings) if request is not None else captured_ip
     recorded_at = now()
-    db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,user_id=member.id,event_type="duplicate_details" if duplicate else "registration_completed",encrypted_ip=ip,created_at=recorded_at))
+    db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,user_id=member.id,event_type="duplicate_details" if duplicate else "registration_completed",encrypted_ip=ip,browser_match=browser_match,device_category=device_category,network_match=network_match,security_metadata=metadata,created_at=recorded_at))
     if network_result in ('clear','hosting','detected','uncertain','unavailable'):
         # Network checks remain anonymous, with no extra identity/IP stored.
         db.add(CommunityRegistrationEvent(streamer_id=row.streamer_id,event_type='vpn_check_'+network_result,created_at=recorded_at))
-    status=member.status; db.commit(); return status
+    status=member.status; clear_pending(row); db.commit(); return status
+
+
+def clear_pending(row):
+    for name in ('confirmation_hash','pending_kick','pending_rainbet','pending_ip','pending_network','pending_browser','pending_device','pending_network_match','pending_metadata'):
+        setattr(row, name, None)
+
+
+def pending_for_discord(db, ticket, guild_id, discord_id):
+    # Ticket possession alone is insufficient; both trusted Discord IDs must match.
+    if not ticket or len(ticket)>128:
+        raise RegistrationError('Registration is missing or expired. Start again.')
+    row=db.query(CommunityRegistrationSession).filter_by(
+        confirmation_hash=digest('confirm:'+ticket),stage='pending',guild_id=str(guild_id),discord_id=str(discord_id)
+    ).filter(CommunityRegistrationSession.expires_at>now()).with_for_update().first()
+    if row is None:
+        raise RegistrationError('No submitted registration found. Complete the web form first, or start again.')
+    reject_archived_ticket(db,row)
+    return row
+
+
+def confirm_discord(db, ticket, guild_id, discord_id, settings):
+    if not getattr(settings,'COMMUNITY_WEB_REGISTRATION_ENABLED',False) or not getattr(settings,'COMMUNITY_REGISTRATION_BOT_CONFIRMATION',False):
+        raise RegistrationError('Web registration is not available.')
+    row=pending_for_discord(db,ticket,guild_id,discord_id)
+    return finish(db,row,row.pending_kick,row.pending_rainbet,None,settings,
+        network_result=row.pending_network or 'disabled',browser_match=row.pending_browser,
+        device_category=row.pending_device,network_match=row.pending_network_match,captured_ip=row.pending_ip,metadata=row.pending_metadata)

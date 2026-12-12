@@ -13,7 +13,7 @@ for(const d of ROUTES){
 test('all page and tab combinations round trip to unique URLs',()=>{
  assert.equal(new Set(allPaths.map(x=>x.path)).size,allPaths.length);
  for(const {d,values,path} of allPaths){const parsed=parseDashboardRoute(path);assert.equal(parsed.definition,d);assert.deepEqual(parsed.values,values);}
- assert.equal(ROUTES.length,24);
+ assert.equal(ROUTES.length,26);
 });
 test('base aliases, nested defaults and separate security groups',()=>{
  assert.deepEqual(parseDashboardRoute('/streamer/commands').values,{commands:'builtins'});

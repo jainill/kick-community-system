@@ -51,7 +51,7 @@ class MemberRemovalTests(unittest.TestCase):
         self.db.add_all([SlotCooldown(streamer_id=t,user_id=u,last_request_at=self.now) for t,u in [(1,1),(1,2),(2,3)]])
         self.db.add(ShopItem(id=1,streamer_id=1,name='item',price=10,inventory=5));self.db.flush()
         self.db.add(ShopPurchase(id=1,streamer_id=1,user_id=1,shop_item_id=1,unit_price=10,total_price=10,status='fulfilled'))
-        self.db.add(CommunityRegistrationEvent(streamer_id=1,user_id=1,event_type='registration_completed',created_at=self.now))
+        self.db.add_all([CommunityRegistrationEvent(streamer_id=1,user_id=1,event_type='registration_completed',browser_match='a'*64,security_metadata={'browser':'Chrome'},created_at=self.now),CommunityRegistrationEvent(streamer_id=1,user_id=1,event_type='owner_note',security_metadata={'note':'private'},created_at=self.now),CommunityRegistrationEvent(streamer_id=2,user_id=3,event_type='registration_completed',browser_match='b'*64,created_at=self.now)])
         self.db.commit()
         self.account=SimpleNamespace(streamer_id=1,role='owner')
     def tearDown(self): self.db.close(); self.engine.dispose()
@@ -65,7 +65,7 @@ class MemberRemovalTests(unittest.TestCase):
         self.assertEqual({r.user_id for r in self.db.query(SlotCooldown)},{2,3})
         old=self.db.get(User,1);self.assertEqual((old.status,old.archived_discord_id,old.kick_username,old.rainbet_username),('deleted',A,'alpha','ra'));self.assertIsNone(old.kick_user_id)
         self.assertEqual(self.db.get(User,3).discord_id,A);self.assertEqual(self.db.get(ShopPurchase,1).status,'fulfilled');self.assertEqual(self.db.get(ShopItem,1).inventory,5)
-        self.assertEqual(self.db.query(CommunityRegistrationEvent).one().user_id,1)
+        self.assertEqual(self.db.query(CommunityRegistrationEvent).filter_by(streamer_id=1,user_id=1).count(),0);self.assertEqual(self.db.query(CommunityRegistrationEvent).one().user_id,3)
         self.assertEqual([r.amount for r in self.db.query(PointsTransaction).order_by(PointsTransaction.id)],[50,-50]);self.assertEqual(self.db.query(AuditLog).one().action,'member_deleted')
     def test_cross_tenant_and_repeat_denied(self):
         with self.assertRaises(MemberRemovalError) as err:remove_member(self.db,1,3,'admin')

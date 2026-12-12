@@ -96,3 +96,58 @@
 :root .ob-saved-preset-action > button {display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;padding:0!important}
 :root .sv-streamer-pagination {align-self:flex-end;flex-wrap:nowrap}
 :root .kcms-gw-reel-window:not(.is-rolling) .kcms-gw-reel-track:has(.result) > .faded {height:auto;min-height:0}
+
+:root .sv-table .sv-action-cell .sv-owner-staff-actions {display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
+:root .sv-table .sv-action-cell .sv-owner-staff-actions > button {width:36px!important;height:36px!important;flex:0 0 36px!important;padding:6px!important}
+:root .kcms-team-inline-editor input[role=switch] {flex:0 0 42px!important;width:42px!important;min-width:42px!important;height:24px!important;margin:0!important}
+
+@container (max-width:420px) { :root .sv-table .sv-action-cell .sv-owner-staff-actions {flex-wrap:wrap} }
+
+/* R2: owner data views only. Preserve shared controls elsewhere. */
+:root .nv-owner-workspace label.sv-owner-sort-switch{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;align-self:end;align-items:center!important;gap:10px!important;min-height:44px;margin:0!important}
+:root .nv-owner-workspace label.sv-owner-sort-switch input[role=switch]{box-sizing:border-box;width:42px!important;min-width:42px!important;max-width:42px!important;height:24px!important;min-height:24px!important;max-height:24px!important;flex:0 0 42px!important;margin:0!important;padding:0!important;border-radius:30px!important}
+.sv-owner-tenant-filter{display:grid;gap:8px;min-width:0}
+:root .nv-owner-workspace label.sv-owner-community-select{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+:root .sv-owner-community-select select{min-width:min(250px,100%);padding:10px 36px 10px 12px}
+:root .sv-owner-records .sv-table-frame > table.sv-table{table-layout:auto!important}
+:root .sv-owner-records .sv-table-frame > .sv-table :is(th,td){padding:9px 8px!important;line-height:1.45;min-height:0!important;height:auto!important}
+:root .sv-owner-records .sv-table-frame > .sv-table th.sv-action-cell{width:68px}
+:root .sv-owner-records .sv-table-frame > .sv-table th.sv-numeric-cell{width:auto}
+:root .sv-owner-records .sv-owner-record-value{display:block;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal!important}
+:root .sv-owner-records .sv-owner-record-value:focus{white-space:normal;overflow-wrap:anywhere!important;outline:1px solid var(--volt)}
+:root .sv-owner-records time{white-space:nowrap;font-size:.9em}
+.sv-owner-empty{padding:24px;text-align:center;color:var(--text-muted)}
+@container (max-width:700px){:root .sv-owner-records time{white-space:normal}}
+
+:root .sv-owner-records{overflow:auto}
+
+/* R3: Owner workspace only. Keep real table columns on narrow owner panels,
+   allowing contained horizontal scroll rather than crushing IDs or actions. */
+:root .kcms-mode-platform .sv-table-frame{overflow-x:auto;container-type:normal;max-width:100%;min-width:0}
+:root .kcms-mode-platform .sv-table-frame > table.sv-table{display:table!important;table-layout:auto!important;width:max-content!important;min-width:100%!important;max-width:none!important;border-collapse:collapse}
+:root .kcms-mode-platform .sv-table-frame > .sv-table > thead{display:table-header-group!important;position:static!important;width:auto!important;height:auto!important;clip-path:none!important;overflow:visible!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table > tbody{display:table-row-group!important;width:auto!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table > tfoot{display:table-footer-group!important;width:auto!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table tr{display:table-row!important;padding:0!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table :is(th,td){display:table-cell!important;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;padding:9px 12px!important;vertical-align:middle!important;line-height:1.45;border-bottom:1px solid var(--border)!important;text-align:left!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table .sv-cell-label{display:none!important}
+:root .kcms-mode-platform .sv-table-frame > .sv-table :is(.sv-cell-value,.owner-identifier){white-space:nowrap;overflow-wrap:normal!important;max-width:none}
+:root .kcms-mode-platform .sv-table-frame > .sv-table :is(.sv-cell-text,.sv-owner-record-value){max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root .kcms-mode-platform .sv-table-frame > .sv-table :is(.sv-cell-text,.sv-owner-record-value):focus{white-space:normal;overflow-wrap:anywhere!important;max-width:320px;outline:1px solid var(--volt)}
+:root .kcms-mode-platform .sv-table .sv-action-cell .table-actions{flex-wrap:nowrap!important;gap:6px;align-items:center;margin:0!important}
+:root .kcms-mode-platform .sv-table .sv-action-cell button{white-space:nowrap!important;overflow-wrap:normal!important}
+:root .kcms-mode-platform .sv-table .sv-owner-intel-actions > button{width:36px!important;height:36px!important;min-width:36px!important;flex:0 0 36px!important;padding:6px!important}
+:root .kcms-mode-platform .sv-owner-records{max-width:100%;min-width:0;overflow:auto}
+:root .kcms-mode-platform .sv-owner-member-dialog{width:min(860px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+:root .kcms-mode-platform .sv-owner-member-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+:root .kcms-mode-platform .sv-owner-member-header h2{margin:0;overflow-wrap:anywhere}
+:root .kcms-mode-platform .sv-owner-member-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin:16px 0 24px}
+:root .kcms-mode-platform .sv-owner-member-fields > div{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}
+:root .kcms-mode-platform .sv-owner-member-fields dt{font-size:12px;color:var(--text-muted);margin-bottom:6px}
+:root .kcms-mode-platform .sv-owner-member-fields dd{margin:0;overflow-wrap:anywhere;white-space:normal}
+:root .kcms-mode-platform .sv-owner-member-fields .sv-owner-record-value{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+:root .kcms-mode-platform .sv-owner-member-form{display:grid;gap:10px;margin:16px 0 24px}
+:root .kcms-mode-platform .sv-owner-member-form label{display:grid;gap:6px}
+:root .kcms-mode-platform .sv-owner-member-form textarea{width:100%;min-height:90px;resize:vertical}
+:root .kcms-mode-platform .sv-owner-member-form button{justify-self:start}
+@media(max-width:600px){:root .kcms-mode-platform .sv-owner-member-fields{grid-template-columns:1fr}}

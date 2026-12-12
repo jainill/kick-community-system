@@ -187,7 +187,6 @@ def registration_security(streamer_id: int, response: Response, offset: int = Qu
     from backend.app.models.community_registration import CommunityRegistrationEvent
     from backend.app.services.community_registration import reveal_registration_ip
     private(response); tenant(db,streamer_id)
-    db.query(CommunityRegistrationEvent).filter(CommunityRegistrationEvent.created_at<cutoff()).delete(synchronize_session=False)
     query=db.query(CommunityRegistrationEvent,User).outerjoin(User,(User.id==CommunityRegistrationEvent.user_id)&(User.streamer_id==CommunityRegistrationEvent.streamer_id)).filter(CommunityRegistrationEvent.streamer_id==streamer_id,CommunityRegistrationEvent.created_at>=cutoff())
     total=query.count(); rows=query.order_by(CommunityRegistrationEvent.id.desc()).offset(offset).limit(limit).all()
     settings=get_settings()

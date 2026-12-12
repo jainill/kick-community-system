@@ -166,8 +166,8 @@ export default function TeamManagementPage() {
             {editingPermissions === account.id && <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
               <p>Select tabs visible to this Moderator. Owner-only account management is never delegable. Permissions also apply to authenticated API routes.</p>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(165px,1fr))", gap: 10 }}>
-                {availableTabs.map(([tab,label]) => <label key={tab} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <input type="checkbox" checked={selection.includes(tab)} onChange={e => setSelection(v => e.target.checked ? [...v,tab] : v.filter(t => t !== tab))}/>{label}
+                {availableTabs.map(([tab,label]) => <label key={tab} className="nv-inline-switch" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input type="checkbox" role="switch" checked={selection.includes(tab)} onChange={e => setSelection(v => e.target.checked ? [...v,tab] : v.filter(t => t !== tab))}/>{label}
                 </label>)}
               </div>
               <button className="action-button" type="button" disabled={busy} onClick={() => void savePermissions(account.id)}>Save Permissions</button>

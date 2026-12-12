@@ -1,6 +1,6 @@
 /** Dashboard URL vocabulary. Existing API tab grants remain the source of truth. */
 export type LoginMode = "platform" | "streamer";
-export type Page = "overview" | "streamers" | "owner-control" | "owner-services" | "owner-community" | "owner-staff" | "owner-security" | "owner-network" | "owner-backups" | "owner-settings" | "audit-logs" | "community" | "giveaways" | "points-shop" | "slot-queue" | "settings" | "team" | "commands" | "bonus-hunts" | "predictions" | "tournaments" | "obs-overlays";
+export type Page = "overview" | "streamers" | "owner-control" | "owner-services" | "owner-community" | "owner-staff" | "owner-security" | "owner-network" | "owner-intelligence" | "owner-database" | "owner-backups" | "owner-settings" | "audit-logs" | "community" | "giveaways" | "points-shop" | "slot-queue" | "settings" | "team" | "commands" | "bonus-hunts" | "predictions" | "tournaments" | "obs-overlays";
 type Dimension = readonly [name: string, values: readonly string[]];
 type Definition = {mode: LoginMode; page: Page; slug: string; dimensions: readonly Dimension[]; ownerOnly?: boolean};
 const streamer = (page: Page, dimensions: readonly Dimension[] = [], ownerOnly = false): Definition => ({mode:"streamer",page,slug:page,dimensions,ownerOnly});
@@ -15,6 +15,7 @@ export const ROUTES: readonly Definition[] = [
   platform("owner-services","streamer-controls",[["operation",["service","policy","live"]]]), platform("owner-community","community"), platform("owner-staff","staff-management"),
   platform("owner-security","security-center",[["security",["security","sessions","registration-security"]],["operation",["alerts","audit"]]]),
   platform("owner-network","network-intelligence",[["network",["connections","detections"]]]), platform("audit-logs","audit-logs"),
+  platform("owner-intelligence","community-intelligence"), platform("owner-database","database-management",[["database",["overview","tables","maintenance","backups"]]]),
   platform("owner-backups","backup-recovery",[["operation",["backups"]]]), platform("owner-settings","settings",[["operation",["maintenance","announcements","giveaway-engine"]]]),
 ];
 export type DashboardRoute = {definition: Definition; values: Record<string,string>};

@@ -85,6 +85,8 @@ const HuntPredictionsPage = lazy(() => import("./components/HuntPredictionsPage"
 const PredictionChannelSettings = lazy(() => import("./components/HuntPredictionsPage").then(m=>({default:m.PredictionChannelSettings})));
 const PlatformControl = lazy(() => import("./components/PlatformControl"));
 const PlatformOperations = lazy(() => import("./components/PlatformOperations"));
+const OwnerDatabase = lazy(() => import("./components/OwnerDatabase"));
+const CommunityIntelligence = lazy(() => import("./components/OwnerDatabase").then(m=>({default:m.CommunityIntelligence})));
 const ownerNav = [
   {page:"owner-control",label:"Control Center",icon:SlidersHorizontal},
   {page:"streamers",label:"Streamers",icon:UsersRound},
@@ -93,7 +95,9 @@ const ownerNav = [
   {page:"owner-staff",label:"Staff management",icon:UserCog},
   {page:"owner-security",label:"Security Center",icon:ShieldCheck},
   {page:"owner-network",label:"Network Intelligence",icon:Network},
+  {page:"owner-intelligence",label:"Community Intelligence",icon:ShieldCheck},
   {page:"audit-logs",label:"Audit Logs",icon:ScrollText},
+  {page:"owner-database",label:"Database Management",icon:Database},
   {page:"owner-backups",label:"Backup & Recovery",icon:Database},
   {page:"owner-settings",label:"Platform Settings",icon:Settings2},
 ] as const;
@@ -1076,7 +1080,7 @@ function DashboardApp() {
           <div className="sidebar-label">WORKSPACE</div>
           {(platform || staffCan("overview")) && <button className={`nav-item ${page === "overview" ? "active" : ""}`} onClick={() => {setPage("overview");setSelectedStreamer(null);}}><LayoutDashboard size={18} aria-hidden="true"/> Overview</button>}
           {platform ? (
-            <>{ownerNav.map((item,i)=><div key={item.page} className="nv-nav-group-item">{i===3&&<div className="sidebar-label">MANAGEMENT</div>}{i===5&&<div className="sidebar-label">SECURITY &amp; MONITORING</div>}{i===8&&<div className="sidebar-label">SYSTEM</div>}<button className={`nav-item ${page===item.page?"active":""}`} aria-current={page===item.page?"page":undefined} aria-label={item.label} title={item.label} onClick={()=>{setPage(item.page);setSelectedStreamer(null);}}><item.icon size={18} aria-hidden="true"/>{item.label}</button></div>)}</>
+            <>{ownerNav.map((item,i)=><div key={item.page} className="nv-nav-group-item">{i===3&&<div className="sidebar-label">MANAGEMENT</div>}{i===5&&<div className="sidebar-label">SECURITY &amp; MONITORING</div>}{i===9&&<div className="sidebar-label">SYSTEM</div>}<button className={`nav-item ${page===item.page?"active":""}`} aria-current={page===item.page?"page":undefined} aria-label={item.label} title={item.label} onClick={()=>{setPage(item.page);setSelectedStreamer(null);}}><item.icon size={18} aria-hidden="true"/>{item.label}</button></div>)}</>
           ) : <>
             {staffCan("community") && <button className={`nav-item ${page === "community" ? "active" : ""}`} onClick={() => setPage("community")}><UsersRound size={18} aria-hidden="true"/> Community</button>}
             {staffCan("giveaways") && <button className={`nav-item ${page === "giveaways" ? "active" : ""}`} onClick={() => setPage("giveaways")}><Gift size={18} aria-hidden="true"/> Giveaways</button>}
@@ -1144,6 +1148,8 @@ function DashboardApp() {
 
           <Suspense fallback={<div className="content-card" role="status">Loading workspace…</div>}>
           {!platform && session.data?.streamer?.id && <PlatformNotice key={session.data.streamer.id} streamerId={Number(session.data.streamer.id)}/> }
+          {platform && page==="owner-database" && <Suspense fallback={<p role="status">Loading database management…</p>}><OwnerDatabase/></Suspense>}
+          {platform && page==="owner-intelligence" && <Suspense fallback={<p role="status">Loading community intelligence…</p>}><CommunityIntelligence/></Suspense>}
           {platform && (page==="owner-control"||page==="owner-backups"||page==="owner-settings") && <Suspense fallback={<p role="status">Loading platform workspace…</p>}><div className="content-card kcms-owner-control nv-owner-workspace"><PlatformOperations key={page} selected={null} scope={page==="owner-control"?"platform":page==="owner-backups"?"backups":"settings"} onChanged={()=>{}}/></div></Suspense>}
           {platform && (page==="owner-services"||page==="owner-community"||page==="owner-staff"||page==="owner-security"||page==="owner-network") && <Suspense fallback={<p role="status">Loading restricted workspace…</p>}><PlatformControl key={page} workspace={page==="owner-services"?"streamer":page==="owner-community"?"community":page==="owner-staff"?"staff":page==="owner-security"?"security":"network"}/></Suspense>}
           {platform && page === "overview" && (

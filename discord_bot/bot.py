@@ -168,9 +168,9 @@ class RegistrationView(discord.ui.View):
                 return
             finally:
                 db.close()
-            view = discord.ui.View(timeout=900)
+            view=discord.ui.View(timeout=1800)
             view.add_item(discord.ui.Button(label="Open registration", url=url))
-            await interaction.response.send_message("Continue to secure registration.", view=view, ephemeral=True)
+            await interaction.response.send_message("Open registration and submit your usernames. Your private link expires 30 minutes after it is issued. Do not share it with anyone.", view=view, ephemeral=True)
             return
         await interaction.response.send_modal(RegistrationModal())
 

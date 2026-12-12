@@ -1,5 +1,6 @@
 """Read-only authenticated audit history. Never expose credentials or raw before/after payloads."""
 from fastapi import APIRouter, Depends, Query
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from backend.app.api.auth_dependencies import get_current_dashboard_user
@@ -41,7 +42,7 @@ def streamer_audit_history(
     account: DashboardAccount = Depends(get_current_dashboard_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(AuditLog).filter(AuditLog.streamer_id == account.streamer_id)
+    query = db.query(AuditLog).filter(AuditLog.streamer_id == account.streamer_id, AuditLog.created_at >= datetime.now(timezone.utc)-timedelta(days=30))
     if major_only:
         query = query.filter(AuditLog.action.notin_(ROUTINE_AUDIT_ACTIONS))
     logs = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit).all()

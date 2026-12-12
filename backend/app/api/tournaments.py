@@ -1,12 +1,13 @@
 """Slot battle arena: tenant-scoped X-multiplier elimination brackets."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import secrets
 from decimal import Decimal
 from pydantic import BaseModel, Field
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 from backend.app.api.auth_dependencies import require_roles, require_owner_or_admin
 
 # Operational Moderators can run live sessions, not configure or erase them.
@@ -103,7 +104,9 @@ def render(db, t, public=False):
 
 @router.get("")
 def list_all(account: DashboardAccount = Depends(reader), db: Session = Depends(get_db)):
-    return {"tournaments": [render(db, t) for t in db.query(Tournament).filter_by(streamer_id=account.streamer_id).order_by(Tournament.id.desc()).limit(100).all()]}
+    since=datetime.now(timezone.utc)-timedelta(days=30)
+    q=db.query(Tournament).filter_by(streamer_id=account.streamer_id).filter(or_(Tournament.status.notin_(['completed','closed']),Tournament.completed_at.is_(None),Tournament.completed_at>=since))
+    return {"tournaments": [render(db, t) for t in q.order_by(Tournament.id.desc()).limit(100).all()]}
 
 @router.post("")
 def create(data: NewTournament, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):

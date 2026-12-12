@@ -75,6 +75,11 @@ class RetentionTests(unittest.TestCase):
         for action,stamp in [('slot_request_completed',self.old),('slot_request_removed',self.new),('platform_giveaway_default_changed',self.old),('slot_request_randomly_selected',self.old),('giveaway_payout_confirmed',self.old)]:
             self.db.add(AuditLog(streamer_id=1,action=action,created_at=stamp))
         self.assertEqual(self.run_cleanup()['logs'],1);self.assertEqual(self.db.query(AuditLog).count(),4)
+    def test_owner_routine_logs_expire_but_security_and_administration_do_not(self):
+        for action,stamp in [('platform_community_intelligence_viewed',self.old),('platform_database_records_viewed',self.new),('platform_community_intelligence_ip_revealed',self.old),('platform_community_intelligence_note_added',self.old),('platform_database_backup_created',self.old)]:
+            self.db.add(AuditLog(action=action,created_at=stamp))
+        self.assertEqual(self.run_cleanup()['logs'],1)
+        self.assertEqual(self.db.query(AuditLog).count(),4)
     def test_cross_tenant_reference_retained(self):
         self.gw(1);self.db.add(GiveawayEntry(streamer_id=2,giveaway_id=1,user_id=4,kick_username='fictional'))
         self.assertEqual(self.run_cleanup()['giveaways'],0);self.assertEqual(self.db.query(GiveawayEntry).count(),1)

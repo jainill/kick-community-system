@@ -105,7 +105,10 @@ class Settings(BaseSettings):
 
     # Optional IP security records; separate encryption key, disabled by default.
     COMMUNITY_WEB_REGISTRATION_ENABLED: bool = False
+    COMMUNITY_REGISTRATION_BOT_CONFIRMATION: bool = True
     COMMUNITY_REGISTRATION_ORIGIN: str | None = None
+    # Enable only after documented privacy review confirms no separate consent is required.
+    COMMUNITY_REGISTRATION_BROWSER_RECOGNITION_ENABLED: bool = False
     COMMUNITY_REGISTRATION_IP_ENABLED: bool = False
     COMMUNITY_REGISTRATION_IP_KEY: SecretStr | None = None
 

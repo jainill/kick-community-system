@@ -11,6 +11,7 @@ from backend.app.models.notification_delivery import NotificationDelivery
 from backend.app.models.audit_log import AuditLog
 
 DAYS = 30
+OWNER_ROUTINE = ('platform_community_intelligence_viewed','platform_community_intelligence_member_viewed','platform_community_intelligence_compared','platform_database_records_viewed','platform_login_security_viewed','platform_registration_security_viewed')
 ROUTINE = ('slot_request_renamed', 'slot_request_completed', 'slot_request_removed', 'slot_request_added')
 
 
@@ -93,5 +94,6 @@ def cleanup_operational(db, now=None):
             db.delete(giveaway)
             counts['giveaways'] += 1
         db.flush()
+    counts['logs'] += db.query(AuditLog).filter(AuditLog.action.in_(OWNER_ROUTINE), AuditLog.created_at < cutoff).delete(synchronize_session=False)
     db.commit()
     return counts

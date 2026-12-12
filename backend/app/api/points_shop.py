@@ -1,11 +1,11 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from backend.app.services.economy_rewards import EconomyRules, load_rules, save_rules
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from backend.app.services.shop_limit_period import LimitPeriod
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, or_, and_
 from sqlalchemy.orm import Session
 
 from backend.app.database.dependencies import get_db
@@ -308,6 +308,7 @@ def get_member_transactions(
         .filter(
             PointsTransaction.streamer_id == account.streamer_id,
             PointsTransaction.user_id == user.id,
+            PointsTransaction.created_at >= datetime.now(timezone.utc)-timedelta(days=30),
         )
         .order_by(
             desc(PointsTransaction.created_at),
@@ -528,6 +529,11 @@ def get_shop_purchases(
         ShopPurchase.streamer_id == account.streamer_id
     )
 
+    since = datetime.now(timezone.utc)-timedelta(days=30)
+    # Keep pending, unknown or incomplete timestamps visible; preserve refund and purchase-limit evidence in the database.
+    query = query.filter(or_(ShopPurchase.status.notin_(['fulfilled','refunded']),
+        and_(ShopPurchase.status=='fulfilled',or_(ShopPurchase.fulfilled_at.is_(None),ShopPurchase.fulfilled_at>=since)),
+        and_(ShopPurchase.status=='refunded',or_(ShopPurchase.refunded_at.is_(None),ShopPurchase.refunded_at>=since))))
     if status:
         if status not in {"pending", "fulfilled", "refunded"}:
             raise HTTPException(400, "Invalid purchase status.")

@@ -234,3 +234,6 @@ app.include_router(economy_notifications_router)
 
 from backend.app.api.obs_overlays import router as obs_overlays_router
 app.include_router(obs_overlays_router)
+
+from backend.app.api.owner_database import router as owner_database_router
+app.include_router(owner_database_router)

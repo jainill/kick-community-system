@@ -4,13 +4,15 @@ from backend.app.services.audit_service import record_audit_log
 Decimal stakes/payouts are stored as strings inside JSON; legacy integer columns are compatibility summaries only.
 """
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import secrets
 from decimal import Decimal, ROUND_DOWN
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, exists
+from backend.app.models.hunt_prediction import HuntPrediction
 from backend.app.api.auth_dependencies import require_roles, require_owner_or_admin
 
 # Operational Moderators can run live sessions, not configure or erase them.
@@ -146,7 +148,14 @@ def details(h, public=False):
 
 @router.get("")
 def list_hunts(account: DashboardAccount = Depends(viewer), db: Session = Depends(get_db)):
-    return {"hunts": [details(h) for h in db.query(BonusHunt).filter_by(streamer_id=account.streamer_id).order_by(BonusHunt.id.desc()).limit(100).all()]}
+    since = datetime.now(timezone.utc)-timedelta(days=30)
+    # A completed hunt is still operational while any prediction is unsettled or its results are unannounced.
+    unresolved = exists().where(and_(HuntPrediction.hunt_id==BonusHunt.id,
+        HuntPrediction.streamer_id==BonusHunt.streamer_id,
+        or_(HuntPrediction.status!='settled',HuntPrediction.settled_at.is_(None),
+            HuntPrediction.settled_at>=since,HuntPrediction.results_announced_at.is_(None),HuntPrediction.results_announced_at>=since)))
+    q = db.query(BonusHunt).filter_by(streamer_id=account.streamer_id).filter(or_(BonusHunt.status!='completed',BonusHunt.completed_at.is_(None),BonusHunt.completed_at>=since,unresolved))
+    return {"hunts": [details(h) for h in q.order_by(BonusHunt.id.desc()).limit(100).all()]}
 
 @router.post("")
 def create(data: NewHunt, account: DashboardAccount = Depends(require_operational_roles), db: Session = Depends(get_db)):

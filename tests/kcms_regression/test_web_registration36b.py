@@ -64,7 +64,7 @@ class RegistrationTests(unittest.TestCase):
         self.req.client.host='127.0.0.1';self.assertIsNone(encrypt_ip(self.req,self.s))
     def test_retention(self):
         finish(self.db,self.verified(),'k','r',self.req,self.s);r=self.db.query(CommunityRegistrationEvent).one();r.created_at=now()-timedelta(days=31);self.db.commit();cleanup(self.db)
-        self.assertEqual(self.db.query(CommunityRegistrationEvent).count(),0);self.assertEqual(self.db.query(User).count(),1)
+        self.assertEqual(self.db.query(CommunityRegistrationEvent).count(),1);self.assertEqual(self.db.query(User).count(),1)
     def test_disabled_or_suspended_community(self):
         r=self.verified();self.db.get(Streamer,1).is_active=False;self.db.commit()
         with self.assertRaises(RegistrationError):finish(self.db,r,'k','r',self.req,self.s)
@@ -120,8 +120,9 @@ class RegistrationTests(unittest.TestCase):
                     rejected=client.post('/community-registration/complete',data={'kick':'k','rainbet':'r'},headers=origin_headers)
                     self.assertEqual(rejected.status_code,403)
                     self.assertEqual(rejected.headers['referrer-policy'],'no-referrer')
-                res=client.post('/community-registration/complete',data={'kick':'k','rainbet':'r'},headers={'origin':ORIGIN});self.assertEqual(res.status_code,200);self.assertIn('successfully',res.text)
-                self.assertEqual(client.post('/community-registration/complete',data={'kick':'k','rainbet':'r'},headers={'origin':ORIGIN}).status_code,400)
+                proof=__import__('re').search(r'name="form_proof" value="([^"]+)"',form.text).group(1)
+                res=client.post('/community-registration/complete',data={'kick':'k','rainbet':'r','form_proof':proof},headers={'origin':ORIGIN});self.assertEqual(res.status_code,200);self.assertIn('successfully',res.text)
+                self.assertEqual(client.post('/community-registration/complete',data={'kick':'k','rainbet':'r'},headers={'origin':ORIGIN}).status_code,403)
         self.assertEqual(self.db.query(User).count(),1)
 
 

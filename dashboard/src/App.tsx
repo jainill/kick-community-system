@@ -3,7 +3,7 @@ import { canAccessRoute, selectApprovedRoute, firstRoute, isWorkspaceLanding, pa
 import { ApprovedPathContext } from "./services/useDashboardRoute";
 import { ThemedSelect, ResponsiveTable } from "./components/UiControls";
 import { prepareGiveawayReel, startVerifiedReel, REEL_DURATION_MS, REEL_HOLD_MS, type ReelResult } from "./components/giveawayReel";
-import { uiConfirm, uiPrompt, uiAlert } from "./components/UiDialog";
+import { uiConfirm, uiPrompt, uiAlert, uiStreamerDeletion } from "./components/UiDialog";
 
 import { useEffect, useLayoutEffect, useRef, useState, lazy, Suspense, type FormEvent } from "react";
 import ActiveNotificationMessage, { GIVEAWAY_DEFAULT } from "./components/ActiveNotificationMessage";
@@ -167,6 +167,8 @@ function DashboardApp() {
   const [savingStreamer, setSavingStreamer] = useState(false);
 
   const [selectedStreamer, setSelectedStreamer] = useState<any>(null);
+  const [deletingStreamer, setDeletingStreamer] = useState(false);
+  const streamerDeletionLock = useRef(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
@@ -998,6 +1000,36 @@ function DashboardApp() {
     }
   }
 
+  async function handleDeleteStreamer(streamer: Streamer) {
+    if (streamer.is_active || streamerDeletionLock.current) return;
+    const epoch = authEpoch.current;
+    streamerDeletionLock.current = true;
+    setDeletingStreamer(true);
+    setDashboardError("");
+    try {
+      const {data: preview} = await api.get(`/platform/streamers/${streamer.id}/deletion-preview`);
+      if (epoch !== authEpoch.current) return;
+      const credentials = await uiStreamerDeletion(streamer.name, preview.slug, preview.counts, preview.total);
+      if (!credentials || epoch !== authEpoch.current) return;
+      try {
+        await api.post(`/platform/streamers/${streamer.id}/delete`, {...credentials, counts: preview.counts});
+      } finally {
+        credentials.password = "";
+      }
+      if (epoch !== authEpoch.current) return;
+      setSelectedStreamer((current: any) => current?.streamer?.id === streamer.id ? null : current);
+      if (selectedStreamer?.streamer?.id === streamer.id) setAuditLogs([]);
+      await loadStreamers();
+    } catch (err: any) {
+      if (epoch !== authEpoch.current) return;
+      const detail = err.response?.data?.detail;
+      setDashboardError(typeof detail === "string" ? detail : "Could not delete streamer. Refresh the list to verify its status.");
+    } finally {
+      streamerDeletionLock.current = false;
+      setDeletingStreamer(false);
+    }
+  }
+
   async function handleStatusChange(streamer: Streamer) {
     const action = streamer.is_active ? "suspend" : "activate";
 
@@ -1402,6 +1434,14 @@ function DashboardApp() {
                                   onClick={() => handleStatusChange(streamer)}
                                 >
                                   {streamer.is_active ? "Suspend" : "Activate"}
+                                </button>
+                                <button
+                                  className="danger-button"
+                                  disabled={streamer.is_active || deletingStreamer}
+                                  title={streamer.is_active ? "Suspend this streamer before deleting" : "Permanently delete streamer"}
+                                  onClick={() => void handleDeleteStreamer(streamer)}
+                                >
+                                  Delete
                                 </button>
                               </div>
                             </td>

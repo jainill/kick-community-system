@@ -5,6 +5,7 @@ import logging
 from cryptography.fernet import Fernet, InvalidToken
 from backend.app.core.config import get_settings
 from backend.app.models.owner_security_event import OwnerSecurityEvent
+from backend.app.models.streamer import Streamer
 
 RETENTION_DAYS = 30
 logger = logging.getLogger(__name__)
@@ -54,6 +55,14 @@ def reveal_ip(value, settings):
 
 def record_login(db, request, scope, successful, streamer_id=None, account_id=None):
     try:
+        # A login started before suspension must not recreate security data
+        # after a permanent tenant deletion. Hold the parent key until commit.
+        if scope == "streamer" and streamer_id is not None:
+            if db.query(Streamer.id).filter(Streamer.id == streamer_id).with_for_update(
+                read=True, key_share=True
+            ).first() is None:
+                db.rollback()
+                return
         db.query(OwnerSecurityEvent).filter(OwnerSecurityEvent.created_at < cutoff()).delete(synchronize_session=False)
         db.add(OwnerSecurityEvent(scope=scope, successful=successful, streamer_id=streamer_id,
             account_id=account_id, encrypted_ip=encrypt_connection_ip(request, get_settings()),

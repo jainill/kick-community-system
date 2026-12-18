@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -367,3 +367,62 @@ def export_registered_community(streamer_id: int, platform_account: PlatformAcco
         db.rollback()
         raise HTTPException(413, str(exc)) from exc
     return Response(content=content, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="kcms-community.csv"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+class DeleteStreamerRequest(BaseModel):
+    confirmation: str = Field(min_length=2, max_length=100)
+    password: SecretStr
+    counts: dict[str, int] = Field(max_length=100)
+
+
+@router.get("/{streamer_id}/deletion-preview")
+def deletion_preview(
+    streamer_id: int,
+    platform_account: PlatformAccount = Depends(get_current_platform_account),
+    db: Session = Depends(get_db),
+):
+    from backend.app.services.streamer_deletion import DeletionBlocked, preview_streamer_deletion
+    try:
+        result = preview_streamer_deletion(db.connection(), streamer_id)
+        if result is None:
+            raise HTTPException(404, "Streamer not found.")
+        return result
+    except DeletionBlocked as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post("/{streamer_id}/delete")
+def permanently_delete_streamer(
+    streamer_id: int,
+    payload: DeleteStreamerRequest,
+    platform_account: PlatformAccount = Depends(get_current_platform_account),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.exc import SQLAlchemyError
+    from backend.app.api.owner_database import reauthenticate
+    from backend.app.services.streamer_deletion import DeletionBlocked, delete_streamer_data
+    from backend.app.services.live_chat_store import forget_streamer
+    from types import SimpleNamespace
+    password = payload.password.get_secret_value()
+    if not 1 <= len(password) <= 256:
+        raise HTTPException(403, "Owner verification failed.")
+    reauthenticate(db, platform_account, SimpleNamespace(password=password))
+    try:
+        counts = delete_streamer_data(
+            db.connection(), streamer_id, payload.confirmation, payload.counts
+        )
+        record_audit_log(
+            db, streamer_id=None, action="platform_streamer_deleted",
+            actor_role="platform_owner", actor_platform_account_id=platform_account.id,
+            target_type="streamer", target_id=streamer_id,
+            after_data={"deleted_counts": counts}, source="platform",
+        )
+        db.commit()
+    except DeletionBlocked as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(409, "Deletion could not be completed. No changes committed.") from None
+    forget_streamer(streamer_id)
+    return {"deleted": True, "streamer_id": streamer_id, "counts": counts}

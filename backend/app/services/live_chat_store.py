@@ -41,3 +41,8 @@ def recent_chat_messages(streamer_id: int, limit: int = 100):
             return []
         _prune(messages, datetime.now(timezone.utc))
         return list(messages)[-limit:]
+
+
+def forget_streamer(streamer_id: int):
+    with _lock:
+        _messages.pop(int(streamer_id), None)

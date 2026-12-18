@@ -34,3 +34,71 @@ export async function uiConfirm(message: string):Promise<boolean>{return (await 
 export async function uiPrompt(message:string,initial=''):Promise<string|null>{return openDialog('Enter information',message,[{label:'Continue',value:'ok'}],initial);}
 export async function uiAlert(message:string):Promise<void>{await openDialog('StreamVolt notice',message,[{label:'OK',value:'ok'}]);}
 export async function uiSlotChoice(slot:{name:string;username:string;count:number},allowActions=true):Promise<'complete'|'remove'|null>{const result=await openDialog('Selected slot','',allowActions?[{label:'Remove & Complete',value:'complete'},{label:'Remove',value:'remove',destructive:true}]:[],undefined,slot);return result==='complete'||result==='remove'?result:null;}
+
+/** Dedicated destructive confirmation: the password is never shown as plain text. */
+export function uiStreamerDeletion(
+  name: string, slug: string, counts: Record<string, number>, total: number
+): Promise<{confirmation: string; password: string} | null> {
+  if (active) return Promise.resolve(null);
+  active = true;
+  return new Promise(resolve => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = document.createElement("dialog");
+    dialog.className = "nv-dialog";
+    dialog.setAttribute("aria-label", "Permanently delete streamer");
+    const title = document.createElement("h2");
+    title.textContent = "Permanently delete streamer";
+    const notice = document.createElement("p");
+    notice.textContent = `Delete ${name} (${slug}) and ${total} database records, including accounts, integrations, and history? This cannot be undone. Other streamers and platform accounts are preserved. Existing backups and external Kick/Discord records are not erased.`;
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "View affected records";
+    details.append(summary);
+    const list = document.createElement("ul");
+    for (const [table, count] of Object.entries(counts)) {
+      if (!count) continue;
+      const item = document.createElement("li");
+      item.textContent = `${table.replace(/_/g, " ")}: ${count}`;
+      list.append(item);
+    }
+    details.append(list);
+    const form = document.createElement("form");
+    const confirmationLabel = document.createElement("label");
+    confirmationLabel.textContent = `Type the streamer slug: ${slug}`;
+    const confirmation = document.createElement("input");
+    confirmation.required = true; confirmation.autocomplete = "off";
+    confirmation.maxLength = 100;
+    confirmationLabel.append(confirmation);
+    const passwordLabel = document.createElement("label");
+    passwordLabel.textContent = "Your Platform Owner password";
+    const password = document.createElement("input");
+    password.type = "password"; password.required = true;
+    password.autocomplete = "current-password"; password.maxLength = 256;
+    passwordLabel.append(password);
+    const actions = document.createElement("div"); actions.className = "nv-dialog-actions";
+    const cancel = document.createElement("button"); cancel.type = "button";
+    cancel.className = "nv-neutral-button"; cancel.textContent = "Cancel";
+    const remove = document.createElement("button"); remove.type = "submit";
+    remove.className = "danger-button"; remove.textContent = "Delete permanently";
+    const sync = () => { remove.disabled = confirmation.value !== slug || !password.value; };
+    confirmation.oninput = sync; password.oninput = sync; sync();
+    let result: {confirmation: string; password: string} | null = null;
+    cancel.onclick = () => dialog.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (remove.disabled) return;
+      result = {confirmation: confirmation.value, password: password.value};
+      dialog.close();
+    };
+    actions.append(cancel, remove); form.append(confirmationLabel, passwordLabel, actions);
+    dialog.append(title, notice, details, form);
+    dialog.addEventListener("close", () => {
+      password.value = ""; dialog.remove(); active = false;
+      if (previous?.isConnected) previous.focus();
+      resolve(result);
+    }, {once: true});
+    document.body.append(dialog);
+    try { dialog.showModal(); cancel.focus(); }
+    catch { dialog.remove(); active = false; resolve(null); }
+  });
+}

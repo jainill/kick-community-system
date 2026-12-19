@@ -32,8 +32,7 @@ from backend.app.services.community_shop_service import (
     get_shop_items, purchase_shop_item,
 )
 from backend.app.services.giveaway_claim_service import confirm_from_chat
-from backend.app.services.giveaway_service import enter_giveaway, normalize_giveaway_keyword
-from backend.app.models.giveaway import Giveaway
+from backend.app.services.giveaway_service import enter_giveaway
 from backend.app.models.shop_item import ShopItem
 from backend.app.services.slot_queue_service import (
     get_slot_settings, submit_slot_request, get_slot_queue,
@@ -66,6 +65,17 @@ def reward_sender_allowed(sender_id, broadcaster_id, streamer_slug, app_env):
     """Permit broadcaster reward testing only in the development workspace."""
     return str(sender_id) != str(broadcaster_id) or (
         app_env == "development" and streamer_slug == "development"
+    )
+
+
+def giveaway_sender_allowed(sender_id, broadcaster_id, streamer_slug, app_env):
+    """Broadcaster command access must never grant production giveaway entry."""
+    if str(sender_id) != str(broadcaster_id):
+        return True
+    return (
+        app_env == "development"
+        and streamer_slug == "development"
+        and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_GIVEAWAY_TEST") == "1"
     )
 
 
@@ -147,84 +157,6 @@ async def process_chat_message(db, streamer, payload, message_id):
     if "giveaways" not in disabled_live and confirm_from_chat(db, streamer.id, sender.get("user_id"), username):
         logger.info("Winner chat confirmation received for streamer %s", streamer.id)
 
-    if str(sender.get("user_id")) == str(credentials["kick_user_id"]):
-        allow_dev_slot_test = (
-            streamer.slug == "development"
-            and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_SLOT_TEST") == "1"
-            and slot_settings.slot_command_enabled
-            and builtin is not None and builtin['key'] == 'slot'
-            and len(message.split(maxsplit=1)) == 2
-        )
-
-        # Development-only: broadcaster may test an active giveaway keyword.
-        # This never enables broadcaster giveaway entries for client streamers.
-        allow_dev_giveaway_test = False
-        if (
-            streamer.slug == "development"
-            and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_GIVEAWAY_TEST") == "1"
-        ):
-            active_giveaway = db.query(Giveaway).filter(
-                Giveaway.streamer_id == streamer.id,
-                Giveaway.is_active.is_(True),
-            ).order_by(Giveaway.id.desc()).first()
-            if active_giveaway:
-                allow_dev_giveaway_test = (
-                    normalize_giveaway_keyword(message)
-                    == normalize_giveaway_keyword(active_giveaway.keyword)
-                )
-
-        # Allow testing configured custom commands from the broadcaster only
-        # for the isolated development tenant, under an explicit local flag.
-        allow_dev_custom_command_test = False
-        if (
-            streamer.slug == "development"
-            and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_COMMAND_TEST") == "1"
-        ):
-            from backend.app.models.chat_command import ChatCommand
-
-            trigger = message.split(maxsplit=1)[0].casefold()
-            if trigger.startswith("!"):
-                configured_commands = db.query(ChatCommand).filter(
-                    ChatCommand.streamer_id == streamer.id,
-                    ChatCommand.enabled.is_(True),
-                ).all()
-                allow_dev_custom_command_test = any(
-                    trigger == (command.name or "").casefold()
-                    or trigger in [str(alias).casefold() for alias in (command.aliases or [])]
-                    for command in configured_commands
-                )
-
-        # Built-in points/shop commands are normally ignored from the broadcaster
-        # to avoid accidental self-interactions. Permit them ONLY in the isolated
-        # development tenant when the existing explicit test flag is set.
-        # Other streamer tenants retain their current broadcaster filtering.
-        allow_dev_points_shop_test = (
-            streamer.slug == "development"
-            and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_COMMAND_TEST") == "1"
-            and builtin is not None and builtin['key'] in {"signup", "points", "rank", "top", "shop", "buy"}
-        )
-        # Explicit moderator/broadcaster permission can authorize the broadcaster.
-        # With default permissions the original broadcaster filter is unchanged.
-        allow_explicit_builtin = bool(builtin and builtin['configured'] and builtin['enabled']
-                                      and builtin['permission'] in {'moderator', 'broadcaster'})
-
-        if not (
-            allow_dev_slot_test
-            or allow_dev_giveaway_test
-            or allow_dev_custom_command_test
-            or allow_dev_points_shop_test
-            or allow_explicit_builtin
-            or (
-                shop_command_item is not None
-                and streamer.slug == "development"
-                and dotenv_values(".env").get("KCMS_ALLOW_BROADCASTER_COMMAND_TEST") == "1"
-            )
-        ):
-            if shop_trace:
-                trace_logger.info("Shop command excluded by broadcaster policy for streamer %s", streamer.id)
-            return
-
-
     command_word = message.split(maxsplit=1)[0].casefold()
     known_commands = set(RESERVED_DEFAULTS)
     for config in configs.values():
@@ -240,7 +172,15 @@ async def process_chat_message(db, streamer, payload, message_id):
         known_commands.add(command_word)
 
     giveaway_response = None
-    if "giveaways" not in disabled_live and command_word not in known_commands:
+    # Command access is independent of giveaway eligibility. The existing
+    # enter_giveaway handler still validates the full keyword and member eligibility.
+    if (
+        "giveaways" not in disabled_live
+        and command_word not in known_commands
+        and giveaway_sender_allowed(
+            sender.get("user_id"), credentials["kick_user_id"], streamer.slug, get_settings().APP_ENV
+        )
+    ):
         giveaway_response = enter_giveaway(
             db=db,
             streamer_id=streamer.id,

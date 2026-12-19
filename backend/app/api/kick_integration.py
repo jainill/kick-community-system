@@ -3,7 +3,9 @@
 OAuth callback requires the same signed-in streamer owner and a one-time PKCE
 state associated with that streamer's account. Never expose tokens to the UI.
 """
+import asyncio
 import hashlib
+import logging
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
@@ -27,6 +29,58 @@ from backend.app.services.kick_api_service import (
     exchange_authorization_code, get_authenticated_kick_account,
 )
 from backend.app.services.kick_connection_service import disconnect_kick_connection, save_kick_connection
+
+from backend.app.services.kick_token_service import get_valid_kick_credentials
+from backend.app.services.kick_subscription_service import (
+    manage_subscription, result, SubscriptionError,
+)
+
+logger = logging.getLogger(__name__)
+_subscription_locks: dict[int, asyncio.Lock] = {}
+
+
+def subscription_lock(streamer_id):
+    return _subscription_locks.setdefault(streamer_id, asyncio.Lock())
+
+
+async def subscription_operation(db, streamer_id, operation):
+    """Caller holds the tenant's process lock. No remote IDs come from clients."""
+    try:
+        credentials = await get_valid_kick_credentials(db, streamer_id)
+        # Refresh can commit; reload after it and confirm the current tenant mapping.
+        streamer = db.query(Streamer).filter(
+            Streamer.id == streamer_id, Streamer.is_active.is_(True),
+        ).populate_existing().first()
+        connection = db.query(KickConnection).filter(
+            KickConnection.streamer_id == streamer_id,
+            KickConnection.is_connected.is_(True),
+        ).populate_existing().first()
+        if streamer is None or connection is None or credentials is None:
+            return result("disconnected", "No active Kick connection.", None)
+        if (credentials["streamer_id"] != streamer_id
+                or connection.kick_user_id != credentials["kick_user_id"]
+                or streamer.kick_channel_id != connection.kick_user_id):
+            raise SubscriptionError("Kick channel mapping does not match this streamer.")
+        return await manage_subscription(
+            credentials, get_settings().KICK_CLIENT_ID, streamer.kick_channel_id, operation,
+        )
+    except SubscriptionError as exc:
+        return result("unknown", str(exc), None)
+    except Exception:
+        db.rollback()
+        logger.warning("Kick subscription operation unavailable for streamer %s", streamer_id)
+        return result("unknown", "Kick subscription could not be verified. Check connection and retry status.", None)
+
+
+def audit_subscription(db, account, operation, outcome):
+    record_audit_log(
+        db, streamer_id=account.streamer_id, action="kick_webhook_" + operation,
+        actor_role=account.role, target_type="kick_connection",
+        after_data={"state": outcome["state"], "count": outcome["count"]},
+        source="dashboard",
+    )
+    db.commit()
+
 
 router = APIRouter(prefix="/kick/integration", tags=["Kick Integration"])
 SCOPES = ["user:read", "channel:read", "chat:write", "events:subscribe"]
@@ -120,76 +174,114 @@ async def callback(
     granted_scopes = set(tokens["scopes"])
     if not required_scopes.issubset(granted_scopes):
         raise HTTPException(400, "Kick did not grant the required permissions. Retry and approve all scopes.")
-    streamer = db.query(Streamer).filter(
-        Streamer.id == account.streamer_id,
-        Streamer.is_active.is_(True),
-    ).with_for_update().first()
-    if streamer is None:
-        raise HTTPException(403, "Streamer service is inactive.")
-    new_channel_id = str(identity["kick_user_id"])
-    conflict = db.query(Streamer).filter(
-        Streamer.id != streamer.id, Streamer.kick_channel_id == new_channel_id
-    ).first()
-    if conflict is not None:
-        db.rollback()
-        raise HTTPException(409, "This Kick channel is already linked to another streamer.")
-    existing_connection = db.query(KickConnection).filter(
-        KickConnection.kick_user_id == new_channel_id,
-        KickConnection.streamer_id != streamer.id,
-        KickConnection.is_connected.is_(True),
-    ).first()
-    if existing_connection is not None:
-        db.rollback()
-        raise HTTPException(409, "This Kick account is already connected to another streamer.")
-    previous = streamer.kick_channel_id
-    try:
-        # Important: the channel ID used by webhook routing is the broadcaster user ID.
-        streamer.kick_channel_id = new_channel_id
-        db.flush()
-        save_kick_connection(
-            db, streamer_id=streamer.id,
-            kick_user_id=new_channel_id,
-            kick_username=identity["kick_username"],
-            access_token=tokens["access_token"],
-            refresh_token=tokens["refresh_token"],
-            token_expires_at=tokens["expires_at"],
-            scopes=tokens["scopes"],
-        )
-        record_audit_log(
-            db, streamer_id=streamer.id, action="kick_account_connected",
-            actor_role=account.role, target_type="kick_connection",
-            after_data={"kick_username": identity["kick_username"],
-                        "channel_id": new_channel_id, "previous_channel_id": previous},
-            source="dashboard",
-        )
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(409, "Kick channel is already assigned to another streamer.") from exc
-    except Exception:
-        db.rollback()
-        raise
+    async with subscription_lock(account.streamer_id):
+        streamer = db.query(Streamer).filter(
+            Streamer.id == account.streamer_id,
+            Streamer.is_active.is_(True),
+        ).with_for_update().first()
+        if streamer is None:
+            raise HTTPException(403, "Streamer service is inactive.")
+        new_channel_id = str(identity["kick_user_id"])
+        conflict = db.query(Streamer).filter(
+            Streamer.id != streamer.id, Streamer.kick_channel_id == new_channel_id
+        ).first()
+        if conflict is not None:
+            db.rollback()
+            raise HTTPException(409, "This Kick channel is already linked to another streamer.")
+        existing_connection = db.query(KickConnection).filter(
+            KickConnection.kick_user_id == new_channel_id,
+            KickConnection.streamer_id != streamer.id,
+            KickConnection.is_connected.is_(True),
+        ).first()
+        if existing_connection is not None:
+            db.rollback()
+            raise HTTPException(409, "This Kick account is already connected to another streamer.")
+        previous = streamer.kick_channel_id
+        try:
+            # Important: the channel ID used by webhook routing is the broadcaster user ID.
+            streamer.kick_channel_id = new_channel_id
+            db.flush()
+            save_kick_connection(
+                db, streamer_id=streamer.id,
+                kick_user_id=new_channel_id,
+                kick_username=identity["kick_username"],
+                access_token=tokens["access_token"],
+                refresh_token=tokens["refresh_token"],
+                token_expires_at=tokens["expires_at"],
+                scopes=tokens["scopes"],
+            )
+            record_audit_log(
+                db, streamer_id=streamer.id, action="kick_account_connected",
+                actor_role=account.role, target_type="kick_connection",
+                after_data={"kick_username": identity["kick_username"],
+                            "channel_id": new_channel_id, "previous_channel_id": previous},
+                source="dashboard",
+            )
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Kick channel is already assigned to another streamer.") from exc
+        except Exception:
+            db.rollback()
+            raise
+        # OAuth is already durable. Subscription failure must not undo the connection.
+        outcome = await subscription_operation(db, account.streamer_id, "repair")
+        try:
+            audit_subscription(db, account, "auto_register", outcome)
+        except Exception:
+            db.rollback()
+            logger.warning("Could not audit Kick registration for streamer %s", account.streamer_id)
     return RedirectResponse(url=f"{get_settings().dashboard_url()}/streamer/settings/kick", status_code=303)
 
 
-@router.post("/disconnect")
-def disconnect(
+@router.get("/webhook-status")
+async def webhook_status(
     account: DashboardAccount = Depends(require_owner),
     db: Session = Depends(get_db),
 ):
-    streamer = db.query(Streamer).filter(Streamer.id == account.streamer_id).with_for_update().first()
-    if streamer is None:
-        raise HTTPException(404, "Streamer not found.")
-    old_id = streamer.kick_channel_id
-    # Disconnecting must stop webhook routing for this tenant.
-    streamer.kick_channel_id = None
-    if not disconnect_kick_connection(db, account.streamer_id):
-        db.rollback()
-        return {"success": True, "message": "Kick is already disconnected."}
-    record_audit_log(
-        db, streamer_id=account.streamer_id, action="kick_account_disconnected",
-        actor_role=account.role, target_type="kick_connection",
-        after_data={"previous_channel_id": old_id}, source="dashboard",
-    )
-    db.commit()
-    return {"success": True, "message": "Kick connection removed from this streamer."}
+    async with subscription_lock(account.streamer_id):
+        return await subscription_operation(db, account.streamer_id, "status")
+
+
+@router.post("/webhook-repair")
+async def webhook_repair(
+    account: DashboardAccount = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    async with subscription_lock(account.streamer_id):
+        outcome = await subscription_operation(db, account.streamer_id, "repair")
+        audit_subscription(db, account, "repair", outcome)
+        return outcome
+
+
+@router.post("/disconnect")
+async def disconnect(
+    account: DashboardAccount = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    async with subscription_lock(account.streamer_id):
+        # Remote cleanup uses the still-available broadcaster credentials.
+        outcome = await subscription_operation(db, account.streamer_id, "cleanup")
+        streamer = db.query(Streamer).filter(
+            Streamer.id == account.streamer_id,
+        ).populate_existing().with_for_update().first()
+        if streamer is None:
+            raise HTTPException(404, "Streamer not found.")
+        old_id = streamer.kick_channel_id
+        # Preserve local disconnect even if Kick is unreachable.
+        streamer.kick_channel_id = None
+        if not disconnect_kick_connection(db, account.streamer_id):
+            db.rollback()
+            return {"success": True, "message": "Kick is already disconnected."}
+        record_audit_log(
+            db, streamer_id=account.streamer_id, action="kick_account_disconnected",
+            actor_role=account.role, target_type="kick_connection",
+            after_data={"previous_channel_id": old_id, "webhook_cleanup": outcome["state"]},
+            source="dashboard",
+        )
+        db.commit()
+        warning = None
+        if outcome["state"] != "removed":
+            warning = "Kick disconnected locally; remote chat subscription cleanup was not verified."
+        return {"success": True, "message": "Kick connection removed from this streamer.",
+                "webhook_cleanup": outcome["state"], "warning": warning}

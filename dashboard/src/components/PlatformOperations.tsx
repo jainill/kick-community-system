@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useDashboardTab } from "../services/useDashboardRoute";
 import { ResponsiveTable } from "./UiControls";
 import GiveawayEngine from "./GiveawayEngine";
+import PlatformKickBot from "./PlatformKickBot";
 import AnimatedValue from "./AnimatedValue";
 import { uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
@@ -20,8 +21,8 @@ const dateText=(value:string|null|undefined)=>value?new Date(value).toLocaleStri
 const toInput=(value:string|null|undefined)=>{if(!value)return "";const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
 const nice=(key:string)=>key.replaceAll("_"," ");
 export type OperationScope = "platform" | "streamer" | "security" | "backups" | "settings";
-const operationGroups = [{label:"Selected streamer controls",items:[["service","Service plan & expiry"],["policy","Dashboard access"],["live","Live integrations"]]},{label:"Platform monitoring",items:[["health","System health"],["alerts","Security alerts"],["audit","Audit center"],["backups","Backups"]]},{label:"Platform configuration",items:[["maintenance","Dashboard maintenance"],["announcements","Announcements"],["giveaway-engine","Giveaway Engine"]]}];
-const scopeTabs: Record<OperationScope,string[]> = {platform:["health"],streamer:["service","policy","live"],security:["alerts","audit"],backups:["backups"],settings:["maintenance","announcements","giveaway-engine"]};
+const operationGroups = [{label:"Selected streamer controls",items:[["service","Service plan & expiry"],["policy","Dashboard access"],["live","Live integrations"]]},{label:"Platform monitoring",items:[["health","System health"],["alerts","Security alerts"],["audit","Audit center"],["backups","Backups"]]},{label:"Platform configuration",items:[["maintenance","Dashboard maintenance"],["announcements","Announcements"],["giveaway-engine","Giveaway Engine"],["kick-bot","Platform Kick Bot"]]}];
+const scopeTabs: Record<OperationScope,string[]> = {platform:["health"],streamer:["service","policy","live"],security:["alerts","audit"],backups:["backups"],settings:["maintenance","announcements","giveaway-engine","kick-bot"]};
 export default function PlatformOperations({selected,selectedName,onChanged,scope="platform"}:{selected:number|null;selectedName?:string;onChanged:()=>void;scope?:OperationScope}) {
   const [tab,setTab]=useDashboardTab("operation",scopeTabs[scope][0]);
   const navigate=useNavigate();
@@ -35,7 +36,7 @@ export default function PlatformOperations({selected,selectedName,onChanged,scop
   const [password,setPassword]=useState("");
   const [error,setError]=useState("");const [message,setMessage]=useState("");const [busy,setBusy]=useState(false);const [loading,setLoading]=useState(false);const [revision,setRevision]=useState(0);
   useEffect(()=>{let live=true;setLoading(true);setError("");setMessage("");setPassword("");setPlan(null);setPolicy(null);setAutoSuspend(false);setHealth({});setBackups([]);setAudit([]);setAlerts(null);setName("");setExpiry("");
-    const path=tab==="maintenance"||tab==="announcements"||tab==="giveaway-engine"?null:(tab==="policy"||tab==="live")?(selected===null?null:`/platform/control/streamers/${selected}/${tab==="live"?"live-features":"dashboard-policy"}`):tab==="service"?(selected===null?null:`/platform/control/streamers/${selected}/service-plan`):`/platform/control/operations/${tab}`;
+    const path=tab==="maintenance"||tab==="announcements"||tab==="giveaway-engine"||tab==="kick-bot"?null:(tab==="policy"||tab==="live")?(selected===null?null:`/platform/control/streamers/${selected}/${tab==="live"?"live-features":"dashboard-policy"}`):tab==="service"?(selected===null?null:`/platform/control/streamers/${selected}/service-plan`):`/platform/control/operations/${tab}`;
     if(!path){setLoading(false);return;}
     api.get(path,{params:tab==="audit"?{offset:page*50,limit:50}:{}}).then(r=>{if(!live)return; const data=r.data;
       if(tab==="health")setHealth(data);else if(tab==="backups")setBackups(data.archives);else if(tab==="audit"){setAudit(data.events);setAuditTotal(data.total);}else if(tab==="alerts")setAlerts(data);else if(tab==="policy"||tab==="live")setPolicy(data);else if(tab==="service"){setPlan(data);setAutoSuspend(Boolean(data.auto_suspend));setName(data.name);setExpiry(toInput(data.expires_at));}
@@ -75,6 +76,7 @@ export default function PlatformOperations({selected,selectedName,onChanged,scop
     {tab==="policy"&&policy&&<form className="owner-service-compact owner-access-compact" onSubmit={e=>{e.preventDefault();void save();}}><h4>Dashboard access · {selectedName||`Streamer #${selected}`}</h4><p>Restrictions apply to all streamer dashboard roles, including Owner. They do not disable live Kick or Discord features.</p><div className="owner-feature-grid">{featureOptions.map(([key,label])=><label key={key} className="owner-check"><input type="checkbox" role="switch" checked={!policy.disabled_sections.includes(key)} onChange={e=>setPolicy({...policy,disabled_sections:e.target.checked?policy.disabled_sections.filter(v=>v!==key):[...policy.disabled_sections,key]})}/> Allow {label}</label>)}</div><p>Maintenance is managed in the separate Dashboard Maintenance tab.</p><label>Confirm owner password<input type="password" autoComplete="current-password" value={password} required onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy||!password}>Save access policy</button></form>}
     {tab==="live"&&policy&&<form className="owner-service-compact owner-access-compact" onSubmit={e=>{e.preventDefault();void save();}}><h4>Live integrations · {selectedName||`Streamer #${selected}`}</h4><p>Pause new Kick and Discord activity for the selected features. Previously earned rewards and queued notifications remain intact. Dashboard permissions are configured separately.</p><div className="owner-feature-grid">{liveOptions.map(([key,label])=><label key={key} className="owner-check"><input type="checkbox" role="switch" checked={!policy.disabled_sections.includes(key)} onChange={e=>setPolicy({...policy,disabled_sections:e.target.checked?policy.disabled_sections.filter(v=>v!==key):[...policy.disabled_sections,key]})}/> Allow {label}</label>)}</div><label>Confirm owner password<input type="password" autoComplete="current-password" value={password} required onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy||!password}>Save live policy</button></form>}
     {tab==="giveaway-engine"&&<GiveawayEngine key={revision}/>}
+    {scope==="settings"&&tab==="kick-bot"&&<PlatformKickBot key={revision}/>}
     {scope==="settings"&&(tab==="announcements"||tab==="maintenance")&&<PlatformCentral key={`${tab}-${revision}`} mode={tab}/>}
     </>}
     {scope==="streamer"&&selected!==null&&<button disabled={busy} onClick={()=>void exportMembers()}>Export selected community (CSV)</button>}

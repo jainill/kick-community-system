@@ -34,10 +34,13 @@ class RevisionTests(unittest.TestCase):
         self.assertIn('send_kcms_chat_reply',ast.unparse(node.body[3]))
     def test_public_site_preserves_overlay_dispatch_and_private_login(self):
         router=(ROOT/'dashboard/src/main.tsx').read_text()
-        self.assertIn('query.has("kcms-overlay")||query.has("overlay")',router)
-        self.assertIn('surface==="platform"||surface==="streamer"',router)
+        routes=(ROOT/'dashboard/src/services/dashboardRoutes.ts').read_text()
+        self.assertIn('resolveSiteSurface(pathname,search,',router)
+        self.assertIn('return <NotFoundPage/>',router)
+        self.assertIn('query.has("kcms-overlay") || query.has("overlay")',routes)
+        self.assertIn('configuredSurface === "platform" || configuredSurface === "streamer"',routes)
         public=(ROOT/'dashboard/src/components/PublicSite.tsx').read_text()
-        self.assertNotIn('/platform/login',public);self.assertNotIn('/streamer/login',public)
+        self.assertNotIn('/platform/login',public);self.assertIn('to="/streamer/login"',public)
         self.assertIn('VITE_STREAMVOLT_CONTACT_EMAIL',public)
         self.assertIn('mailto:',public)
     def test_owner_ui_keeps_shared_controls(self):

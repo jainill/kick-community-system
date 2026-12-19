@@ -16,7 +16,7 @@ export const ROUTES: readonly Definition[] = [
   platform("owner-security","security-center",[["security",["security","sessions","registration-security"]],["operation",["alerts","audit"]]]),
   platform("owner-network","network-intelligence",[["network",["connections","detections"]]]), platform("audit-logs","audit-logs"),
   platform("owner-intelligence","community-intelligence"), platform("owner-database","database-management",[["database",["overview","tables","maintenance","backups"]]]),
-  platform("owner-backups","backup-recovery",[["operation",["backups"]]]), platform("owner-settings","settings",[["operation",["maintenance","announcements","giveaway-engine"]]]),
+  platform("owner-backups","backup-recovery",[["operation",["backups"]]]), platform("owner-settings","settings",[["operation",["maintenance","announcements","giveaway-engine","kick-bot"]]]),
 ];
 export type DashboardRoute = {definition: Definition; values: Record<string,string>};
 export function routeMode(path: string): LoginMode | null {
@@ -70,4 +70,27 @@ export function selectApprovedRoute(requestedPath: string, approvedPath: string 
   const requested = parseDashboardRoute(requestedPath), approved = parseDashboardRoute(approvedPath??"");
   if (!requested || !approved || requested.definition.page!==approved.definition.page || requested.definition.mode!==approved.definition.mode) return null;
   return canAccessRoute(requested,session) && canAccessRoute(approved,session) ? approved : null;
+}
+
+/** Dispatch only public pages, real workspace routes and generated root OBS URLs.
+ * Authentication still belongs to App and the backend; this is not a permission grant.
+ */
+export function resolveSiteSurface(pathname: string, search: string, configuredSurface?: string): "public" | "dashboard" | "not-found" {
+  if (!pathname.startsWith("/") || pathname.includes("//")) return "not-found";
+  const fixedSurface = configuredSurface === "platform" || configuredSurface === "streamer" ? configuredSurface : null;
+  if (pathname === "/") {
+    const query = new URLSearchParams(search);
+    if (fixedSurface || query.has("kcms-overlay") || query.has("overlay")) return "dashboard";
+    return "public";
+  }
+  const mode = routeMode(pathname);
+  if (mode) {
+    if (fixedSurface && mode !== fixedSurface) return "not-found";
+    if (isWorkspaceLanding(pathname, mode) || parseDashboardRoute(pathname) ||
+        pathname === `/${mode}/unavailable` || pathname === `/${mode}/unavailable/`) return "dashboard";
+    return "not-found";
+  }
+  const publicPath = pathname.replace(/\/$/, "");
+  if (!fixedSurface && ["/features", "/privacy", "/terms"].includes(publicPath)) return "public";
+  return "not-found";
 }

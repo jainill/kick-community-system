@@ -39,7 +39,7 @@ def _check_configuration():
     if not settings.KICK_TOKEN_ENCRYPTION_KEY:
         raise HTTPException(503, "Kick token encryption is not configured.")
     uri = urlsplit(settings.KICK_REDIRECT_URI)
-    if uri.scheme not in ("http", "https") or not uri.netloc or uri.path != "/kick/integration/callback":
+    if uri.scheme not in ("http", "https") or not uri.netloc or uri.path not in ("/kick/integration/callback", "/api/kick/integration/callback"):
         raise HTTPException(503, "KICK_REDIRECT_URI must end with /kick/integration/callback.")
     if uri.scheme == "http" and uri.hostname not in ("localhost", "127.0.0.1"):
         raise HTTPException(503, "Kick OAuth callback must use HTTPS except on localhost.")
@@ -169,7 +169,7 @@ async def callback(
     except Exception:
         db.rollback()
         raise
-    return RedirectResponse(url=f"{get_settings().dashboard_url()}/?kick_connected=1", status_code=303)
+    return RedirectResponse(url=f"{get_settings().dashboard_url()}/streamer/settings/kick", status_code=303)
 
 
 @router.post("/disconnect")

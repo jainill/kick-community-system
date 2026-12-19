@@ -6,16 +6,29 @@ from backend.app.models.shop_purchase import ShopPurchase
 from sqlalchemy import func
 
 
-def public_shop_url(settings, slug):
-    # Existing public HTTPS backend origin is already used for web registration.
-    raw = (getattr(settings, 'COMMUNITY_REGISTRATION_ORIGIN', None) or '').rstrip('/')
+def _https_origin(raw):
+    raw = (raw or '').strip().rstrip('/')
     try:
         p = urlsplit(raw)
         if p.scheme != 'https' or not p.hostname or p.username or p.password or p.path or p.query or p.fragment or any(c.isspace() for c in raw):
             return None
+        # Access port to reject malformed authorities.
+        p.port
     except ValueError:
         return None
-    return raw + '/shop/' + quote(slug, safe='')
+    return raw
+
+
+def public_shop_url(settings, slug):
+    # The deployed dashboard serves backend HTML through its /api/ proxy.
+    # Prefer its stable HTTPS origin: Discord registration may be disabled.
+    dashboard = _https_origin(getattr(settings, 'DASHBOARD_PUBLIC_URL', None))
+    path = '/shop/' + quote(slug, safe='')
+    if dashboard:
+        return dashboard + '/api' + path
+    # Preserve direct HTTPS backend links for older/dev configurations.
+    registration = _https_origin(getattr(settings, 'COMMUNITY_REGISTRATION_ORIGIN', None))
+    return registration + path if registration else None
 
 
 def catalog(db, streamer):

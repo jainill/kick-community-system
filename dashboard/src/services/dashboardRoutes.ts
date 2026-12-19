@@ -72,10 +72,18 @@ export function selectApprovedRoute(requestedPath: string, approvedPath: string 
   return canAccessRoute(requested,session) && canAccessRoute(approved,session) ? approved : null;
 }
 
+/** Legacy public catalog URLs served by the SPA hand off to the HTML API.
+ * Only valid streamer slugs are accepted; never redirect to an external origin.
+ */
+export function publicShopDestination(pathname: string): string | null {
+  const match = /^\/shop\/([a-z0-9][a-z0-9-]{0,99})\/?$/.exec(pathname);
+  return match ? `/api/shop/${match[1]}` : null;
+}
+
 /** Dispatch only public pages, real workspace routes and generated root OBS URLs.
  * Authentication still belongs to App and the backend; this is not a permission grant.
  */
-export function resolveSiteSurface(pathname: string, search: string, configuredSurface?: string): "public" | "dashboard" | "not-found" {
+export function resolveSiteSurface(pathname: string, search: string, configuredSurface?: string): "public" | "dashboard" | "shop" | "not-found" {
   if (!pathname.startsWith("/") || pathname.includes("//")) return "not-found";
   const fixedSurface = configuredSurface === "platform" || configuredSurface === "streamer" ? configuredSurface : null;
   if (pathname === "/") {
@@ -83,6 +91,7 @@ export function resolveSiteSurface(pathname: string, search: string, configuredS
     if (fixedSurface || query.has("kcms-overlay") || query.has("overlay")) return "dashboard";
     return "public";
   }
+  if (publicShopDestination(pathname)) return "shop";
   const mode = routeMode(pathname);
   if (mode) {
     if (fixedSurface && mode !== fixedSurface) return "not-found";

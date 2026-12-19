@@ -4,6 +4,7 @@ import AnimatedValue from "./AnimatedValue";
 import MessagePreview from "./MessagePreview";
 import { uiConfirm } from "./UiDialog";
 import { useEffect, useState } from "react";
+import { commandCategory, commandIntervalSeconds, commandsForTab } from "../services/commandLists";
 import BuiltinCommandsPanel from "./BuiltinCommandsPanel";
 import { getCustomChatCommands, saveCustomChatCommand, deleteCustomChatCommand,
   type CustomChatCommand, type CustomChatCommandInput } from "../services/api";
@@ -31,25 +32,26 @@ export default function ChatCommandsPage() {
   async function refresh(){try {const r=await getCustomChatCommands();setItems(r.commands);} catch(e:any){setError(errorText(e,"Couldn't load chat commands."));}}
   useEffect(()=>{void refresh();},[]);
   function edit(c:CustomChatCommand){setEditing(c.id);setAliasText(c.aliases.join(", "));
-    const seconds=c.timer_seconds ?? c.timer_minutes*60;
+    const seconds=commandIntervalSeconds(c);
     setTimerUnit(seconds%60===0?"minutes":"seconds");setTimerValue(String(seconds%60===0?seconds/60:seconds));
     setForm({name:c.name,aliases:c.aliases,response:c.response,description:c.description,permission:c.permission,
       cooldown_seconds:c.cooldown_seconds,enabled:c.enabled,timer_minutes:c.timer_minutes});}
   function reset(){setEditing(null);setAliasText("");setForm({...blank});setTimerValue("0");setTimerUnit("minutes");}
   async function save(){setError("");const seconds=Number(timerValue)*(timerUnit==="seconds"?1:timerUnit==="hours"?3600:60);
     if (!/^\d+$/.test(timerValue)||!Number.isSafeInteger(seconds)||seconds<0||seconds>86400||(seconds>0&&seconds<30)){setError("Use a whole number: 0 disables the timer, otherwise 30 seconds to 24 hours.");return;}
+    if(tab==="timers" && editing===null && seconds===0){setError("A new timer needs an interval of at least 30 seconds.");return;}
     if(!Number.isInteger(form.cooldown_seconds)||form.cooldown_seconds<0||form.cooldown_seconds>3600){setError("Cooldown must be a whole number from 0 to 3600 seconds.");return;}
     setBusy(true);try{await saveCustomChatCommand({...form,timer_minutes:Math.floor(seconds/60),timer_seconds:seconds,
-    aliases:aliasText.split(",").map(s=>s.trim()).filter(Boolean)},editing??undefined);reset();await refresh();}
+    aliases:aliasText.split(",").map(s=>s.trim()).filter(Boolean)},editing??undefined);reset();setTab(commandCategory({timer_seconds:seconds,timer_minutes:0}));await refresh();}
     catch(e:any){setError(errorText(e,"Failed to save command."));}finally{setBusy(false);}}
   async function remove(id:number){if(!await uiConfirm("Delete this command?"))return;setBusy(true);
     try{await deleteCustomChatCommand(id);await refresh();if(editing===id)reset();}
     catch(e:any){setError(errorText(e,"Failed to delete command."));}finally{setBusy(false);}}
   const savedCommand = items.find(c => c.id === editing);
-  const active = items.filter(item => item.enabled).length;
-  const timed = items.filter(item => item.enabled && (item.timer_seconds ?? item.timer_minutes*60) > 0).length;
-  const visible = items.filter(c => (tab !== "timers" || (c.timer_seconds ?? c.timer_minutes*60)>0)
-    && [c.name,c.description,c.response,...c.aliases].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+  const categoryItems = commandsForTab(items, tab);
+  const active = categoryItems.filter(item => item.enabled).length;
+  const timed = categoryItems.filter(item => item.enabled && commandIntervalSeconds(item) > 0).length;
+  const visible = categoryItems.filter(c => [c.name,c.description,c.response,...c.aliases].join(" ").toLowerCase().includes(query.trim().toLowerCase())
     && (status==="all"||(status==="enabled"?c.enabled:!c.enabled)));
   return <div className="kcms-command-studio">
     <div className="kcms-studio-heading kcms-command-heading"><div><span className="kcms-mini-label">KICK AUTOMATION</span><h2>Commands &amp; Timers</h2><p>Set up chat replies, permissions, cooldowns and scheduled announcements.</p></div>
@@ -59,14 +61,14 @@ export default function ChatCommandsPage() {
     </div>
     {tab==="builtins"?<BuiltinCommandsPanel refreshKey={builtinRefresh}/>:<>
     <div className="kcms-command-stats">
-      <div><strong><AnimatedValue value={items.length}/></strong><span>Configured</span></div>
+      <div><strong><AnimatedValue value={categoryItems.length}/></strong><span>Configured</span></div>
       <div><strong><AnimatedValue value={active}/></strong><span>Enabled</span></div>
       <div><strong><AnimatedValue value={timed}/></strong><span>Scheduled</span></div>
     </div>
     {error&&<p className="error-message" role="alert">{error}</p>}
-    {tab==="timers"&&<p className="kcms-command-hint">Timers are custom commands with a configured interval. Create or edit a command here using the existing interval controls.</p>}
+    {tab==="timers"&&<p className="kcms-command-hint">Timers have a positive interval. They remain callable chat commands; set the interval to zero to move a saved timer to Custom Commands.</p>}
     <div className="kcms-command-workspace">
-      <section className="content-card kcms-command-editor"><div className="section-heading"><div><span className="kcms-mini-label">COMMAND EDITOR</span><h3>{editing?`Edit ${form.name}`:"Create a command"}</h3></div></div>
+      <section className="content-card kcms-command-editor"><div className="section-heading"><div><span className="kcms-mini-label">COMMAND EDITOR</span><h3>{editing?`Edit ${form.name}`:tab==="timers"?"Create a timer":"Create a command"}</h3></div></div>
         <div className="form-grid">
           <label>Command<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="!hello"/></label>
           <label>Aliases (comma-separated)<input value={aliasText} onChange={e=>setAliasText(e.target.value)} placeholder="!hi, !hey"/></label>
@@ -90,17 +92,17 @@ export default function ChatCommandsPage() {
         <MessagePreview message={form.response} label="Chat reply preview"/>
         {Number(timerValue)>0&&<MessagePreview message={form.response.replace(/\{(?:username|points|args|command)\}/g, "").trim()} label="Scheduled announcement preview"/>}
         <label className="kcms-command-toggle"><input type="checkbox" role="switch" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Command enabled</label>
-        <div className="table-actions"><button className="action-button" disabled={busy} onClick={()=>void save()}>{busy?"Saving...":editing?"Save Changes":"Create Command"}</button>{editing&&<button className="nv-neutral-button" onClick={reset}>Cancel edit</button>}</div>
+        <div className="table-actions"><button className="action-button" disabled={busy} onClick={()=>void save()}>{busy?"Saving...":editing?"Save Changes":tab==="timers"?"Create Timer":"Create Command"}</button>{editing&&<button className="nv-neutral-button" onClick={reset}>Cancel edit</button>}</div>
       </section>
       <section className="content-card kcms-command-library"><div className="section-heading"><div><span className="kcms-mini-label">AUTOMATION LIBRARY</span><h3>{tab==="timers"?"Scheduled commands":"Your commands"} (<AnimatedValue value={visible.length}/>)</h3></div></div>
         <div className="kcms-command-filters"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Command, alias or message"/></label><label>Status<ThemedSelect value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></ThemedSelect></label></div>
         <div className="kcms-command-list">{visible.map(c=><article className="kcms-command-card" key={c.id}>
           <div className="kcms-command-card-head"><strong>{c.name}</strong><span className={c.enabled?"kcms-pill-on":"kcms-pill-off"}>{c.enabled?"Enabled":"Off"}</span></div>
           {c.aliases.length>0&&<small>Aliases: {c.aliases.join(", ")}</small>}
-          <p>{c.response}</p><div className="kcms-command-meta"><span>{c.permission}</span><span>Cooldown: {c.cooldown_seconds}s</span><span>{(c.timer_seconds ?? c.timer_minutes*60)?`Every ${c.timer_seconds ?? c.timer_minutes*60}s`:"Timer off"}</span></div>
+          <p>{c.response}</p><div className="kcms-command-meta"><span>{c.permission}</span><span>Cooldown: {c.cooldown_seconds}s</span><span>{(commandIntervalSeconds(c))?`Every ${commandIntervalSeconds(c)}s`:"Timer off"}</span></div>
           <div className="table-actions"><button className="nv-neutral-button" onClick={()=>edit(c)}>Edit</button><button className="danger-button" disabled={busy} onClick={()=>void remove(c.id)}>Delete</button></div>
         </article>)}</div>
-        {!visible.length&&<p>{items.length?"No matching commands.":"No custom commands yet. Create your first one using the editor."}</p>}
+        {!visible.length&&<p>{categoryItems.length?"No matching commands.":tab==="timers"?"No timers yet. Create your first one using the editor.":"No custom commands yet. Create your first one using the editor."}</p>}
       </section>
     </div>
     </>}

@@ -44,6 +44,6 @@ def notify_owner_login(settings):
     import logging
     from datetime import datetime, timezone
     try:
-        deliver(settings, 'KCMS owner sign-in', 'A Platform Owner sign-in succeeded at ' + datetime.now(timezone.utc).isoformat() + '. If this was not you, review your account security using your trusted KCMS console.')
+        deliver(settings, 'StreamVolt owner sign-in', 'A Platform Owner sign-in succeeded at ' + datetime.now(timezone.utc).isoformat() + '. If this was not you, review your account security using your trusted StreamVolt console.')
     except Exception:
         logging.getLogger(__name__).warning('Owner sign-in email notification failed')

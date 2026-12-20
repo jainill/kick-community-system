@@ -36,7 +36,7 @@ def dispatch_security_digest(db, settings, now=None, send=deliver):
         return False
     # Claim before external I/O. Never retry an uncertain send automatically.
     try:
-        send(settings, 'KCMS security digest', f'Security events in the last hour: {failed} failed owner sign-ins, {mismatches} Discord identity mismatches, {unavailable} unavailable VPN checks. Review the private owner security center. These events are not proof of account abuse.')
+        send(settings, 'StreamVolt security digest', f'Security events in the last hour: {failed} failed owner sign-ins, {mismatches} Discord identity mismatches, {unavailable} unavailable VPN checks. Review the private owner security center. These events are not proof of account abuse.')
         status='sent'
     except Exception:
         logging.getLogger(__name__).warning('Owner security digest delivery failed')

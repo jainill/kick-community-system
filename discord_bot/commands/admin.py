@@ -11,156 +11,57 @@ from backend.app.models.audit_log import AuditLog
 
 settings = get_settings()
 
-def is_community_owner():
+def is_native_guild_owner(interaction):
+    """Use Discord's authenticated guild owner, never the generic Administrator bit."""
+    guild = interaction.guild
+    return bool(
+        isinstance(interaction.user, discord.Member)
+        and guild is not None
+        and interaction.guild_id == guild.id == interaction.user.guild.id
+        and guild.owner_id == interaction.user.id
+    )
+
+
+def community_permission(roles, denial):
     async def predicate(interaction: discord.Interaction):
-        if not isinstance(interaction.user, discord.Member):
-            raise app_commands.CheckFailure(
-                "This command can only be used inside the server."
-            )
-
-        owner_role_id = settings.COMMUNITY_OWNER_ROLE_ID
-
-        discord_role_ids = {
-            role.id for role in interaction.user.roles
-        }
-
-        has_discord_permission = (
-            owner_role_id is not None
-            and owner_role_id in discord_role_ids
-        )
-
-        has_database_permission = False
-
+        if (not isinstance(interaction.user, discord.Member) or interaction.guild_id is None
+                or interaction.user.guild.id != interaction.guild_id):
+            raise app_commands.CheckFailure("This command can only be used inside the server.")
         with SessionLocal() as db:
             streamer = get_current_streamer(db, interaction)
-
-            if streamer:
-                user = db.query(User).filter(
-                    User.streamer_id == streamer.id,
-                    User.discord_id == str(interaction.user.id),
-                    User.status == "approved"
-                ).first()
-
-                if user and user.role == "owner":
-                    has_database_permission = True
-
-        if not (
-            has_discord_permission or has_database_permission
-        ):
-            raise app_commands.CheckFailure(
-                "You need Owner permissions."
-            )
-
-        return True
+            if not streamer:
+                raise app_commands.CheckFailure("No active streamer configuration found for this server.")
+            if is_native_guild_owner(interaction):
+                return True
+            allowed_ids = {
+                getattr(settings, f"COMMUNITY_{role.upper()}_ROLE_ID")
+                for role in roles
+            } - {None}
+            if any(role.id in allowed_ids for role in interaction.user.roles):
+                return True
+            user = db.query(User).filter(
+                User.streamer_id == streamer.id,
+                User.discord_id == str(interaction.user.id),
+                User.status == "approved",
+            ).first()
+            if user and user.role in roles:
+                return True
+        raise app_commands.CheckFailure(denial)
 
     return app_commands.check(predicate)
+
+
+def is_community_owner():
+    return community_permission(("owner",), "You need Owner permissions.")
+
 
 def is_community_moderator():
-    async def predicate(interaction: discord.Interaction):
-        if not isinstance(interaction.user, discord.Member):
-            raise app_commands.CheckFailure(
-                "This command can only be used inside the server."
-            )
+    return community_permission(("owner", "admin", "moderator"), "You need Moderator, Admin or Owner permissions.")
 
-        owner_role_id = settings.COMMUNITY_OWNER_ROLE_ID
-        admin_role_id = settings.COMMUNITY_ADMIN_ROLE_ID
-        moderator_role_id = settings.COMMUNITY_MODERATOR_ROLE_ID
-
-        discord_role_ids = {
-            role.id for role in interaction.user.roles
-        }
-
-        allowed_discord_roles = {
-            role_id
-            for role_id in (
-                owner_role_id,
-                admin_role_id,
-                moderator_role_id,
-            )
-            if role_id
-        }
-
-        has_discord_permission = bool(
-            discord_role_ids.intersection(allowed_discord_roles)
-        )
-
-        has_database_permission = False
-
-        with SessionLocal() as db:
-            streamer = get_current_streamer(db, interaction)
-
-            if streamer:
-                user = db.query(User).filter(
-                    User.streamer_id == streamer.id,
-                    User.discord_id == str(interaction.user.id),
-                    User.status == "approved"
-                ).first()
-
-                if user and user.role in (
-                    "owner",
-                    "admin",
-                    "moderator"
-                ):
-                    has_database_permission = True
-
-        if not (has_discord_permission or has_database_permission):
-            raise app_commands.CheckFailure(
-                "You need Moderator, Admin or Owner permissions."
-            )
-
-        return True
-
-    return app_commands.check(predicate)
 
 def is_community_admin():
-    async def predicate(interaction: discord.Interaction):
-        if not isinstance(interaction.user, discord.Member):
-            raise app_commands.CheckFailure(
-                "This command can only be used inside the server."
-            )
+    return community_permission(("owner", "admin"), "You need Admin or Owner permissions.")
 
-        owner_role_id = settings.COMMUNITY_OWNER_ROLE_ID
-        admin_role_id = settings.COMMUNITY_ADMIN_ROLE_ID
-
-        discord_role_ids = {
-            role.id for role in interaction.user.roles
-        }
-
-        allowed_discord_roles = {
-            role_id
-            for role_id in (owner_role_id, admin_role_id)
-            if role_id
-        }
-
-        has_discord_permission = bool(
-            discord_role_ids.intersection(allowed_discord_roles)
-        )
-
-        has_database_permission = False
-
-        with SessionLocal() as db:
-            streamer = get_current_streamer(db, interaction)
-
-            if streamer:
-                user = db.query(User).filter(
-                    User.streamer_id == streamer.id,
-                    User.discord_id == str(interaction.user.id),
-                    User.status == "approved"
-                ).first()
-
-                if user and user.role in ("owner", "admin"):
-                    has_database_permission = True
-
-        if not (
-            has_discord_permission or has_database_permission
-        ):
-            raise app_commands.CheckFailure(
-                "You need Admin or Owner permissions."
-            )
-
-        return True
-
-    return app_commands.check(predicate)
 
 def get_current_streamer(db: SessionLocal, interaction: discord.Interaction):
     return db.query(Streamer).filter(
@@ -736,7 +637,8 @@ async def set_user_role(
         ).first()
 
         is_owner = (
-            has_discord_owner_role
+            is_native_guild_owner(interaction)
+            or has_discord_owner_role
             or (actor is not None and actor.role == "owner")
         )
 

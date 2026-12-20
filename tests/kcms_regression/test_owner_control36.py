@@ -56,15 +56,41 @@ class OwnerControlTests(unittest.TestCase):
     def test_login_records(self):
         from backend.app.services.owner_security import record_login
         engine=create_engine("sqlite://")
+        # record_login locks the parent tenant to prevent writes after deletion.
+        # The fixture must contain the real parent table and existing tenant.
+        Streamer.__table__.create(engine)
         OwnerSecurityEvent.__table__.create(engine)
         with Session(engine) as db:
+            db.add(Streamer(id=1,name="Test Tenant",slug="test-tenant"))
             db.add(OwnerSecurityEvent(scope="platform",successful=True,created_at=datetime.now(timezone.utc)-timedelta(days=31)))
             db.commit()
             settings=SimpleNamespace(OWNER_LOGIN_IP_ENABLED=False,OWNER_LOGIN_IP_KEY=None)
             with patch("backend.app.services.owner_security.get_settings",return_value=settings):
                 record_login(db,SimpleNamespace(client=None),"streamer",False,1,2)
             row=db.query(OwnerSecurityEvent).one(); self.assertFalse(row.successful); self.assertEqual(row.account_id,2); self.assertIsNone(row.encrypted_ip)
+            self.assertEqual(row.streamer_id,1)
         engine.dispose()
+
+    def test_login_records_do_not_recreate_deleted_tenant(self):
+        from backend.app.services.owner_security import record_login
+        engine=create_engine("sqlite://")
+        Streamer.__table__.create(engine)
+        OwnerSecurityEvent.__table__.create(engine)
+        try:
+            with Session(engine) as db:
+                db.add(Streamer(id=1,name="Other Tenant",slug="other-tenant"))
+                db.add(OwnerSecurityEvent(scope="streamer",streamer_id=1,account_id=1,
+                    successful=True,created_at=datetime.now(timezone.utc)))
+                db.commit()
+                settings=SimpleNamespace(OWNER_LOGIN_IP_ENABLED=False,OWNER_LOGIN_IP_KEY=None)
+                with patch("backend.app.services.owner_security.get_settings",return_value=settings):
+                    record_login(db,SimpleNamespace(client=None),"streamer",False,2,2)
+                row=db.query(OwnerSecurityEvent).one()
+                self.assertEqual(row.streamer_id,1)
+                self.assertTrue(row.successful)
+                self.assertIsNone(db.get(Streamer,2))
+        finally:
+            engine.dispose()
 
 class OwnerApiTests(unittest.TestCase):
     def setUp(self):

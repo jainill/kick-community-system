@@ -61,3 +61,10 @@ test('landing destinations preserve previous first-granted-page priority',()=>{
  assert.equal(routeMode('/platform/overview'),'platform');assert.equal(routeMode('/platform-other/overview'),null);
 });
 console.log(`${ROUTES.length} dashboard pages, ${allPaths.length} canonical page/tab combinations`);
+
+test('service management is a platform-only canonical control center tab',()=>{
+ const r=parseDashboardRoute('/platform/control-center/services');
+ assert.equal(r.definition.page,'owner-control');assert.equal(r.values.operation,'services');
+ assert.equal(canAccessRoute(r,platform),true);assert.equal(canAccessRoute(r,owner),false);assert.equal(canAccessRoute(r,null),false);
+ assert.equal(parseDashboardRoute('/streamer/control-center/services'),null);
+});

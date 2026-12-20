@@ -64,12 +64,16 @@ def fail(db,exc):
 def registration_privacy():
     s=get_settings()
     from backend.app.services.registration_indicators import recognition_enabled, RECOGNITION_COOKIE_DAYS
-    notice='Discord identity, community membership and submitted usernames are processed to register members. Security records and investigation notes are restricted to the platform owner and retained until community membership is removed, subject to applicable deletion obligations. Ordinary request headers provide coarse device, reported OS and browser information; Discord account and server joining dates and recent registration attempt counts may be recorded. Routine operational logs are retained for up to 30 days. These indicators do not determine approval. No GPS or hardware fingerprinting is used. '
+    notice='Discord identity, community membership and submitted usernames are processed to register members. Security records and investigation notes are restricted to the platform owner and retained until community membership is removed, subject to applicable deletion obligations. Ordinary request headers provide coarse device, reported OS and browser information; Discord account and server joining dates and recent registration attempt counts may be recorded. Expired registration sessions are removed; anonymous registration security events and dashboard login security records are subject to a 30-day rolling retention policy. Member-linked security records are retained until member removal; protected backups may retain earlier records until rotated. Network and browser indicators support manual reviews and do not automatically determine registration approval. No GPS or hardware fingerprinting is used. '
     if recognition_enabled(s): notice+=f'A first-party browser recognition cookie is used for abuse prevention and to recognize repeat registrations in the same community, for up to {RECOGNITION_COOKIE_DAYS} days on the browser (subject to browser limits). Protected member-linked recognition records are retained until member removal. '
     else: notice+='New browser recognition cookies are not enabled. Previously lawfully collected member records remain subject to deletion obligations. '
     if s.COMMUNITY_REGISTRATION_IP_ENABLED: notice+='Public connection IP may be recorded in encrypted form for security. '
-    if vpn_mode(s) != 'disabled': notice+='Public connection IP is sent to Proxycheck.io for security checks. If blocking is enabled, detected VPN, proxy or Tor connections may require retrying. Contact community staff about incorrect results. '
-    return page(notice+'For privacy requests, contact StreamVolt through the published work email or your community staff.')
+    mode = vpn_mode(s)
+    if mode != 'disabled':
+        notice+='Public connection IP is sent to Proxycheck.io for security checks; StreamVolt does not send account identifiers with that check. Network results are indicators and may be inaccurate. '
+        if mode == 'block': notice+='Detected VPN, proxy or Tor connections may require retrying. Contact community staff about incorrect results. '
+        else: notice+='Monitoring does not block registration based on the network result. '
+    return page(notice+'For privacy requests, contact StreamVolt at kcms.work@gmail.com or your community staff.')
 
 @router.get('/start')
 def start(ticket:str, db:Session=Depends(get_db)):
@@ -126,6 +130,8 @@ def form(request:Request,db:Session=Depends(get_db)):
         from backend.app.services.registration_indicators import recognition_enabled
         proof='<input type="hidden" name="form_proof" value="'+form_proof(token,recognition_enabled(s))+'">'
         recognition_notice=' A first-party browser recognition cookie is used for abuse prevention.' if recognition_enabled(s) else ''
+        if s.COMMUNITY_REGISTRATION_IP_ENABLED: recognition_notice+=' Public connection IP may be recorded in encrypted form.'
+        if vpn_mode(s) != 'disabled': recognition_notice+=' Public connection IP is checked by Proxycheck.io.'
         return page('Enter your Kick and Rainbet usernames to register.',f'<form method="post" action="{public_prefix(s)}/complete">{proof}<label>Kick username<input name="kick" maxlength="100" required></label><label>Rainbet username<input name="rainbet" maxlength="100" required></label><small>Registration and technical security information are processed for abuse prevention.{recognition_notice} <a href="{public_prefix(s)}/privacy" target="_blank" rel="noopener noreferrer">Privacy notice</a>.</small><button type="submit">Register</button></form>')
     except RegistrationError as exc:return fail(db,exc)
 

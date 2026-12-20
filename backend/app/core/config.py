@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     OWNER_LOGIN_IP_ENABLED: bool = False
     OWNER_LOGIN_IP_KEY: SecretStr | None = None
 
+    # Explicit opt-in; only the fixed Altare controller is supported.
+    SERVICE_MANAGEMENT_ENABLED: bool = False
+
     @field_validator("APP_ENV")
     @classmethod
     def validate_environment(cls, value):

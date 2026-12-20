@@ -11,7 +11,7 @@ export const ROUTES: readonly Definition[] = [
   streamer("bonus-hunts", [["screen",["studio","history"]]]), streamer("predictions", [["category",["balance","highest-x"]]]),
   streamer("tournaments", [["screen",["studio","history"]]]), streamer("commands", [["commands",["builtins","custom","timers"]]]),
   streamer("settings", [["settings",["profile","kick","discord","notifications","backup"]]]), streamer("audit-logs"), streamer("team",[],true), streamer("obs-overlays",[],true),
-  platform("overview","overview"), platform("owner-control","control-center",[["operation",["health","maintenance","announcements"]]]), platform("streamers","streamers"),
+  platform("overview","overview"), platform("owner-control","control-center",[["operation",["health","maintenance","announcements","services"]]]), platform("streamers","streamers"),
   platform("owner-services","streamer-controls",[["operation",["service","policy","live"]]]), platform("owner-community","community"), platform("owner-staff","staff-management"),
   platform("owner-security","security-center",[["security",["security","sessions","registration-security"]],["operation",["alerts","audit"]]]),
   platform("owner-network","network-intelligence",[["network",["connections","detections"]]]), platform("audit-logs","audit-logs"),

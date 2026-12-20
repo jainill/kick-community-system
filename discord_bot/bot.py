@@ -53,6 +53,32 @@ class CommunityBot(discord.Client):
 
 bot = CommunityBot()
 
+
+@bot.tree.error
+async def on_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    import logging
+    denial_messages = {
+        "This command can only be used inside the server.",
+        "No active streamer configuration found for this server.",
+        "You need Owner permissions.",
+        "You need Admin or Owner permissions.",
+        "You need Moderator, Admin or Owner permissions.",
+    }
+    if isinstance(error, app_commands.CheckFailure):
+        message = str(error) if str(error) in denial_messages else "You do not have permission to use this command here."
+    else:
+        # Do not expose exception text, user input, database details or provider credentials.
+        logging.getLogger(__name__).warning("Discord command failed (%s)", type(error).__name__)
+        message = "StreamVolt could not complete this command. Please try again or contact community staff."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        logging.getLogger(__name__).warning("Discord command error response could not be delivered")
+
+
 bot.tree.add_command(pending_users)
 bot.tree.add_command(approve_user)
 bot.tree.add_command(reject_user)
@@ -216,8 +242,9 @@ async def setup_registration(interaction: discord.Interaction):
         await interaction.followup.send("Registration button is ready in this channel.", ephemeral=True)
     except Exception:
         db.rollback()
+        import logging
+        logging.getLogger(__name__).warning("Discord registration setup failed")
         await interaction.followup.send("Couldn't set up registration; check the bot log.", ephemeral=True)
-        raise
     finally:
         db.close()
 
@@ -277,8 +304,9 @@ async def setup_predictions(interaction: discord.Interaction):
         await interaction.followup.send("Permanent prediction buttons are ready. Publish a planned hunt from the dashboard to open guesses.", ephemeral=True)
     except Exception:
         db.rollback()
+        import logging
+        logging.getLogger(__name__).warning("Discord prediction setup failed")
         await interaction.followup.send("Prediction setup failed. Check the bot terminal.", ephemeral=True)
-        raise
     finally:
         db.close()
 

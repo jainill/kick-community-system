@@ -237,3 +237,5 @@ app.include_router(obs_overlays_router)
 
 from backend.app.api.owner_database import router as owner_database_router
 app.include_router(owner_database_router)
+from backend.app.api.service_management import router as service_management_router
+app.include_router(service_management_router)

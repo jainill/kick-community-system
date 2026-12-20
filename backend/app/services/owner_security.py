@@ -40,7 +40,12 @@ def encrypt_connection_ip(request, settings):
         cipher = ip_cipher(settings)
         if cipher is None or not request.client:
             return None
-        return cipher.encrypt(str(ip_address(request.client.host)).encode()).decode()
+        address = ip_address(request.client.host)
+        if getattr(settings, "APP_ENV", "development") == "production":
+            # Reject loopback, private, reserved and multicast instead of recording a proxy address.
+            if not address.is_global or address.is_multicast or address.is_reserved or address.is_unspecified:
+                return None
+        return cipher.encrypt(str(address).encode()).decode()
     except (ValueError, TypeError):
         return None
 

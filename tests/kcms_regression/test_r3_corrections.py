@@ -65,7 +65,7 @@ class UIContracts(unittest.TestCase):
         ob=read('dashboard/src/components/ObsOverlays.tsx');self.assertIn('ob-saved-preset-action',ob);self.assertNotIn('className="kcms-gw-active"',ob)
     def test_pagination_and_legacy_links(self):
         self.assertIn('(total>50||offset>0)',read('dashboard/src/components/GiveawayEngine.tsx'))
-        ops=read('dashboard/src/components/PlatformOperations.tsx');self.assertIn('platform:["health"]',ops);self.assertIn('navigate(`/platform/settings/${tab}`,{replace:true})',ops);self.assertIn('scope==="settings"&&(tab==="announcements"||tab==="maintenance")',ops)
+        ops=read('dashboard/src/components/PlatformOperations.tsx');self.assertIn('platform:["health","services"]',ops);self.assertIn('navigate(`/platform/settings/${tab}`,{replace:true})',ops);self.assertIn('scope==="settings"&&(tab==="announcements"||tab==="maintenance")',ops)
     def test_identity_read_not_added_to_chat_poll(self):
         text=read('dashboard/src/components/LiveKickChat.tsx');self.assertIn('getLiveChatIdentity().then',text);self.assertIn('}, [canSend]);',text);self.assertIn('Send as StreamVoltBot',text)
         self.assertNotIn('Steamvolt',text)

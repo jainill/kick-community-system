@@ -94,9 +94,9 @@ async def discord_callback(code:str|None=None,state:str|None=None,error:str|None
             if not candidate or not (candidate.get("owner") or (int(candidate.get("permissions","0")) & (0x8|0x20))):
                 raise HTTPException(403,"Your Discord account must own or manage this server.")
             async with http.get(DISCORD+"/guilds/"+guild_id, headers={"Authorization":f"Bot {settings.get_discord_bot_token()}"}) as response:
-                if response.status!=200: raise HTTPException(409,"Invite KCMS Discord bot to the selected server first, then reconnect.")
+                if response.status!=200: raise HTTPException(409,"Invite the StreamVolt Discord bot to the selected server first, then reconnect.")
         conflict=db.query(Streamer).filter(Streamer.id!=account.streamer_id,Streamer.discord_guild_id==guild_id).first()
-        if conflict: raise HTTPException(409,"This Discord server is linked to another KCMS streamer.")
+        if conflict: raise HTTPException(409,"This Discord server is linked to another StreamVolt streamer.")
         streamer=db.query(Streamer).filter(Streamer.id==account.streamer_id).with_for_update().first()
         old=streamer.discord_guild_id
         streamer.discord_guild_id=guild_id
@@ -107,7 +107,7 @@ async def discord_callback(code:str|None=None,state:str|None=None,error:str|None
                          target_type="streamer",target_id=streamer.id,before_data={"discord_guild_id":old},
                          after_data={"discord_guild_id":guild_id},source="dashboard")
         db.commit()
-        return RedirectResponse(f"{get_settings().dashboard_url()}/?discord_connected=1",status_code=303)
+        return RedirectResponse(f"{get_settings().dashboard_url()}/streamer/settings/discord?discord_connected=1",status_code=303)
     except (aiohttp.ClientError,TimeoutError,RuntimeError,ValueError) as exc:
         raise HTTPException(502,str(exc)) from exc
 

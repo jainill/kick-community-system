@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import ValidationError
 from backend.app.core.config import get_settings
 from backend.app.database.dependencies import get_db
-from backend.app.services.community_registration import (PREFIX, COOKIE, RegistrationError, public_origin, session, rotate, verify_identity, existing, finish, oauth_state, record_identity_mismatch)
+from backend.app.services.community_registration import (PREFIX, COOKIE, RegistrationError, public_origin, public_prefix, session, rotate, verify_identity, existing, finish, oauth_state, record_identity_mismatch)
 from backend.app.services.discord_oauth_service import get_discord_user
 from backend.app.services.registration_vpn import vpn_mode, check_connection
 from backend.app.models.community_registration import CommunityRegistrationEvent, CommunityRegistrationSession
@@ -49,13 +49,13 @@ def enabled():
     except RegistrationError: raise HTTPException(503,'Registration is temporarily unavailable.')
     return s,origin
 
-def cookie(response,token):
-    response.set_cookie(COOKIE,token,max_age=1800,secure=True,httponly=True,samesite='lax',path=PREFIX)
+def cookie(response,token,s):
+    response.set_cookie(COOKIE,token,max_age=1800,secure=True,httponly=True,samesite='lax',path=public_prefix(s))
     return response
 
-def redirect(url,token=None):
+def redirect(s,url,token=None):
     response=RedirectResponse(url,status_code=303,headers=HEADERS)
-    return cookie(response,token) if token else response
+    return cookie(response,token,s) if token else response
 
 def fail(db,exc):
     db.rollback(); return page(str(exc),status=400)
@@ -77,15 +77,15 @@ def start(ticket:str, db:Session=Depends(get_db)):
     try:
         row=session(db,ticket,'issued')
         if row.confirmation_hash:
-            token=rotate(row,'bot_form'); db.commit(); return redirect(PREFIX+'/form',token)
+            token=rotate(row,'bot_form'); db.commit(); return redirect(s,public_prefix(s)+'/form',token)
         token=rotate(row,'oauth'); db.commit()
-        url='https://discord.com/oauth2/authorize?'+urlencode({'client_id':s.DISCORD_CLIENT_ID,'response_type':'code','redirect_uri':origin+PREFIX+'/callback','scope':'identify','state':oauth_state(token)})
-        return redirect(url,token)
+        url='https://discord.com/oauth2/authorize?'+urlencode({'client_id':s.DISCORD_CLIENT_ID,'response_type':'code','redirect_uri':origin+public_prefix(s)+'/callback','scope':'identify','state':oauth_state(token)})
+        return redirect(s,url,token)
     except RegistrationError as exc: return fail(db,exc)
 
 async def discord_identity(s,origin,code):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
-        async with http.post('https://discord.com/api/oauth2/token',data={'client_id':s.DISCORD_CLIENT_ID,'client_secret':s.DISCORD_CLIENT_SECRET.get_secret_value(),'grant_type':'authorization_code','code':code,'redirect_uri':origin+PREFIX+'/callback'}) as r:
+        async with http.post('https://discord.com/api/oauth2/token',data={'client_id':s.DISCORD_CLIENT_ID,'client_secret':s.DISCORD_CLIENT_SECRET.get_secret_value(),'grant_type':'authorization_code','code':code,'redirect_uri':origin+public_prefix(s)+'/callback'}) as r:
             if r.status!=200: raise RegistrationError('Discord authorization failed. Start again.')
             data=await r.json()
     return (await get_discord_user(data['access_token']))['id']
@@ -111,7 +111,7 @@ async def callback(request:Request,code:str='',state:str='',db:Session=Depends(g
         row=session(db,token,'exchanging'); verify_identity(row,actual)
         if row.id!=rid: raise RegistrationError('Authorization session does not match.')
         if existing(db,row.streamer_id,row.discord_id): row.stage='consumed';db.commit();return page('Your Discord account is already registered in this community.')
-        fresh=rotate(row,'verified');db.commit();return redirect(PREFIX+'/form',fresh)
+        fresh=rotate(row,'verified');db.commit();return redirect(s,public_prefix(s)+'/form',fresh)
     except RegistrationError as exc: return fail(db,exc)
     except Exception:
         db.rollback();return page('Discord authorization could not be completed. Start again in Discord.',status=503)
@@ -126,7 +126,7 @@ def form(request:Request,db:Session=Depends(get_db)):
         from backend.app.services.registration_indicators import recognition_enabled
         proof='<input type="hidden" name="form_proof" value="'+form_proof(token,recognition_enabled(s))+'">'
         recognition_notice=' A first-party browser recognition cookie is used for abuse prevention.' if recognition_enabled(s) else ''
-        return page('Enter your Kick and Rainbet usernames to register.',f'<form method="post" action="{PREFIX}/complete">{proof}<label>Kick username<input name="kick" maxlength="100" required></label><label>Rainbet username<input name="rainbet" maxlength="100" required></label><small>Registration and technical security information are processed for abuse prevention.{recognition_notice} <a href="{PREFIX}/privacy" target="_blank" rel="noopener noreferrer">Privacy notice</a>.</small><button type="submit">Register</button></form>')
+        return page('Enter your Kick and Rainbet usernames to register.',f'<form method="post" action="{public_prefix(s)}/complete">{proof}<label>Kick username<input name="kick" maxlength="100" required></label><label>Rainbet username<input name="rainbet" maxlength="100" required></label><small>Registration and technical security information are processed for abuse prevention.{recognition_notice} <a href="{public_prefix(s)}/privacy" target="_blank" rel="noopener noreferrer">Privacy notice</a>.</small><button type="submit">Register</button></form>')
     except RegistrationError as exc:return fail(db,exc)
 
 @router.post('/complete')
@@ -186,11 +186,11 @@ async def complete(request:Request,db:Session=Depends(get_db)):
         name=cookie_name(row.streamer_id)
         status=finish(db,row,values['kick'][0],values['rainbet'][0],None,s,network_result=network_result,browser_match=indicators['browser'],device_category=indicators['device'],network_match=indicators['network'],captured_ip=indicators['ip'],metadata=details)
         response=page({'already':'Your Discord account is already registered in this community.','approved':'Registration completed successfully!','review':'Registration submitted for admin review.'}[status])
-        response.delete_cookie(COOKIE,path=PREFIX,secure=True,httponly=True,samesite='lax')
+        response.delete_cookie(COOKIE,path=public_prefix(s),secure=True,httponly=True,samesite='lax')
         if status in ('approved','review') and indicators['cookie']:
-            response.set_cookie(name,indicators['cookie'],max_age=RECOGNITION_COOKIE_DAYS*86400,path=PREFIX,secure=True,httponly=True,samesite='lax')
+            response.set_cookie(name,indicators['cookie'],max_age=RECOGNITION_COOKIE_DAYS*86400,path=public_prefix(s),secure=True,httponly=True,samesite='lax')
         elif not recognition_enabled(s) and request.cookies.get(name):
-            response.delete_cookie(name,path=PREFIX,secure=True,httponly=True,samesite='lax')
+            response.delete_cookie(name,path=public_prefix(s),secure=True,httponly=True,samesite='lax')
         return response
     except RegistrationError as exc:return fail(db,exc)
     except (ValueError,ValidationError):db.rollback();return page('Enter valid Kick and Rainbet usernames. Return to the form to retry.',status=400)

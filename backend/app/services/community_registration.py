@@ -86,6 +86,11 @@ def cleanup(db):
     purge_registration_records(db)
     db.commit()
 
+def public_prefix(settings):
+    """Browser-facing path; the backend router stays unprefixed behind Nginx."""
+    return ('/api' if getattr(settings, 'COMMUNITY_REGISTRATION_BEHIND_API_PROXY', False) else '') + PREFIX
+
+
 def public_origin(settings):
     raw = (settings.COMMUNITY_REGISTRATION_ORIGIN or '').rstrip('/')
     p = urlsplit(raw)
@@ -114,7 +119,7 @@ def issue(db, guild_id, discord_id, settings):
     token = secrets.token_urlsafe(32)
     db.add(CommunityRegistrationSession(streamer_id=row.id,guild_id=str(guild_id),discord_id=str(discord_id),token_hash=digest(token),confirmation_hash=digest('confirm:'+token) if getattr(settings, 'COMMUNITY_REGISTRATION_BOT_CONFIRMATION', False) else None,stage='issued',created_at=t,expires_at=t+TTL))
     db.commit()
-    return origin+PREFIX+'/start?ticket='+token
+    return origin+public_prefix(settings)+'/start?ticket='+token
 
 def reject_archived_ticket(db, row):
     if db.query(User.id).filter(User.streamer_id == row.streamer_id,

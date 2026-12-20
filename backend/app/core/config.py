@@ -105,7 +105,10 @@ class Settings(BaseSettings):
 
     # Optional IP security records; separate encryption key, disabled by default.
     COMMUNITY_WEB_REGISTRATION_ENABLED: bool = False
+    # Legacy name: True selects the one-submit Discord-issued private link.
     COMMUNITY_REGISTRATION_BOT_CONFIRMATION: bool = True
+    # False preserves direct backend HTTPS deployments; True uses Nginx /api.
+    COMMUNITY_REGISTRATION_BEHIND_API_PROXY: bool = False
     COMMUNITY_REGISTRATION_ORIGIN: str | None = None
     # Enable only after documented privacy review confirms no separate consent is required.
     COMMUNITY_REGISTRATION_BROWSER_RECOGNITION_ENABLED: bool = False
@@ -162,7 +165,9 @@ class Settings(BaseSettings):
             )
             return 1570708599720902678
 
-        raise RuntimeError("DISCORD_GUILD_ID is required in production.")
+        # Guild association for production routing comes from the tenant database.
+        # This optional value only adds a fast guild-specific command sync.
+        return None
 
     def safe_summary(self):
         return {

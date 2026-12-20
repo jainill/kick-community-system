@@ -48,7 +48,7 @@ class CommunityBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot connected as: {self.user}")
-        print("Kick Community Manager is online!")
+        print("StreamVolt is online!")
 
 
 bot = CommunityBot()
@@ -72,7 +72,7 @@ for member_command in MEMBER_COMMANDS:
 )
 async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(
-        "Pong! Kick Community Manager is online.",
+        "Pong! StreamVolt is online.",
         ephemeral=True
     )
 
@@ -191,7 +191,7 @@ async def setup_registration(interaction: discord.Interaction):
         from backend.app.models.streamer import Streamer
         streamer = db.query(Streamer).filter_by(discord_guild_id=str(interaction.guild_id), is_active=True).first()
         if streamer is None:
-            await interaction.followup.send("This server isn't connected to an active KCMS streamer.", ephemeral=True)
+            await interaction.followup.send("This server isn't connected to an active StreamVolt streamer.", ephemeral=True)
             return
         # Reuse a pinned registration message when possible instead of flooding the channel.
         from backend.app.models.system_setting import SystemSetting
@@ -237,7 +237,7 @@ async def setup_predictions(interaction: discord.Interaction):
     try:
         streamers = db.query(Streamer).filter_by(discord_guild_id=str(interaction.guild_id), is_active=True).limit(2).all()
         if len(streamers) != 1:
-            await interaction.followup.send("Connect exactly one active KCMS streamer to this server first.", ephemeral=True)
+            await interaction.followup.send("Connect exactly one active StreamVolt streamer to this server first.", ephemeral=True)
             return
         streamer = streamers[0]
         from backend.app.services.live_feature_policy import live_enabled
@@ -246,7 +246,7 @@ async def setup_predictions(interaction: discord.Interaction):
             return
         channel = db.query(SystemSetting).filter_by(streamer_id=streamer.id, category="hunt_predictions", key="discord_channel_id").first()
         if not channel or str(channel.value) != str(interaction.channel_id) or not hasattr(interaction.channel, "send"):
-            await interaction.followup.send("Save this prediction channel in KCMS Settings first.", ephemeral=True)
+            await interaction.followup.send("Save this prediction channel in StreamVolt Settings first.", ephemeral=True)
             return
         if db.query(HuntPrediction).filter(HuntPrediction.streamer_id == streamer.id, HuntPrediction.status.in_(["open", "publishing"])).first():
             await interaction.followup.send("Close the current predictions before setting up permanent buttons.", ephemeral=True)

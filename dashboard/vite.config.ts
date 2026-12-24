@@ -1,8 +1,9 @@
+import { seoBuild } from './seoBuild.ts'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), seoBuild()],
   server: {
     proxy: {
       '/api': {

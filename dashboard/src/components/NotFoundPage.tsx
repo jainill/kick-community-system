@@ -6,7 +6,6 @@ export default function NotFoundPage() {
   useEffect(() => {
     document.title = "Page not found | StreamVolt";
     window.scrollTo(0, 0);
-    return () => { document.title = "StreamVolt"; };
   }, []);
   return <div className="sv-public">
     <main>
